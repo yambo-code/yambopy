@@ -39,6 +39,11 @@ class TestH5Compat(unittest.TestCase):
             self.assertTrue(np.ma.getmaskarray(x)[1])
             self.assertFalse(np.ma.getmaskarray(x)[0])
 
+    def test_static_name_resolution(self):
+        hs = os.path.join(self.tmp.name,'hs.db1')
+        open(hs,'w').close()
+        self.assertEqual(h5compat.resolve_db(os.path.join(self.tmp.name,'ns.db1')),hs)   # ns.db1 missing -> hs.db1
+
     def test_name_resolution(self):
         ndb = os.path.join(self.tmp.name,'ndb.test')
         self.assertTrue(h5compat.db_isfile(ndb))      # ndb.test missing -> hdb.test used

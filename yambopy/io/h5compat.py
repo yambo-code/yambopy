@@ -14,7 +14,7 @@ provides a ``Dataset`` function that is a drop-in replacement of ``netCDF4.Datas
 for reading:
 
   * a NetCDF file (``ndb.*``, ``ns.*``) is opened with ``netCDF4.Dataset``;
-  * a plain HDF5 file (``hdb.*``) is opened with ``h5py`` and wrapped in a
+  * a plain HDF5 file (``hdb.*``, ``hs.*``) is opened with ``h5py`` and wrapped in a
     class with the same interface used by yambopy
     (``.variables[name][...]``, ``.dimensions[name].size``, ``.close()`` ...).
 
@@ -44,6 +44,11 @@ except ImportError:
 
 NC_PREFIX  = 'ndb.'
 H5_PREFIX  = 'hdb.'
+# static databases (SAVE): ns.<name> (NetCDF) / hs.<name> (HDF5)
+NC_STATIC_PREFIX = 'ns.'
+H5_STATIC_PREFIX = 'hs.'
+# (NetCDF prefix, HDF5 prefix) of the databases
+_PREFIX_PAIRS = ((NC_PREFIX,H5_PREFIX),(NC_STATIC_PREFIX,H5_STATIC_PREFIX))
 
 # Preferred database format when both are available (or when only the name of one is given).
 #  "netcdf" (default): ndb.<name> is used if it exists, hdb.<name> only if ndb.<name> is missing
@@ -61,20 +66,23 @@ def set_db_format(fmt):
 
 def resolve_db(filename):
     """
-    Return the name of an existing database file, so both the NetCDF (``ndb.<name>``) and the
-    HDF5 (``hdb.<name>``) databases of Lumen can be read:
+    Return the name of an existing database file, so both the NetCDF (``ndb.<name>``, ``ns.<name>``)
+    and the HDF5 (``hdb.<name>``, ``hs.<name>``) databases of Lumen can be read:
 
-      * the requested file is used if it exists (``ndb.<name>`` is the default name used in yambopy);
+      * the requested file is used if it exists (``ndb.``/``ns.`` are the default names used in yambopy);
       * if it does not exist, the file with the other prefix is used, when it exists;
-      * if ``DB_FORMAT=="hdf5"`` and both exist, ``hdb.<name>`` is used when ``ndb.<name>`` is requested.
+      * if ``DB_FORMAT=="hdf5"`` and both exist, the HDF5 one is used when the NetCDF name is requested.
     """
     filename = os.fspath(filename)
     folder, base = os.path.split(filename)
-    if base.startswith(NC_PREFIX):
-        alt = os.path.join(folder, H5_PREFIX+base[len(NC_PREFIX):])
-        if DB_FORMAT=='hdf5' and os.path.exists(alt): return alt
-    elif base.startswith(H5_PREFIX):
-        alt = os.path.join(folder, NC_PREFIX+base[len(H5_PREFIX):])
+    for nc,h5 in _PREFIX_PAIRS:
+        if base.startswith(nc):
+            alt = os.path.join(folder, h5+base[len(nc):])
+            if DB_FORMAT=='hdf5' and os.path.exists(alt): return alt
+            break
+        if base.startswith(h5):
+            alt = os.path.join(folder, nc+base[len(h5):])
+            break
     else:
         return filename
     if os.path.exists(filename): return filename
@@ -86,12 +94,13 @@ def db_isfile(filename):
     return os.path.isfile(resolve_db(filename))
 
 def db_glob(pattern):
-    """ ``glob`` that returns both the ``ndb.`` and the ``hdb.`` databases matching the pattern """
+    """ ``glob`` that returns both the NetCDF and the HDF5 databases matching the pattern """
     folder, base = os.path.split(pattern)
     out = glob(pattern)
-    for old,new in ((NC_PREFIX,H5_PREFIX),(H5_PREFIX,NC_PREFIX)):
-        if base.startswith(old):
-            out += glob(os.path.join(folder, new+base[len(old):]))
+    for nc,h5 in _PREFIX_PAIRS:
+        for old,new in ((nc,h5),(h5,nc)):
+            if base.startswith(old):
+                out += glob(os.path.join(folder, new+base[len(old):]))
     return sorted(set(out))
 
 def is_lumen_hdf5(filename):
@@ -189,7 +198,7 @@ class H5Dataset():
 def Dataset(filename,mode='r',*args,**kwargs):
     """
     Drop-in replacement of ``netCDF4.Dataset``:
-    opens NetCDF files with netCDF4 and the plain HDF5 databases (``hdb.*``) of Lumen with h5py.
+    opens NetCDF files with netCDF4 and the plain HDF5 databases (``hdb.*``, ``hs.*``) of Lumen with h5py.
     """
     filename = os.fspath(filename)
     if mode=='r':
