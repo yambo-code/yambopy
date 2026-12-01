@@ -7,7 +7,7 @@
 # This file is part of the yambopy project
 #
 import numpy as np
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy import YamboLatticeDB,YamboExcitonDB,YamboDipolesDB
 from yambopy.units import ha2ev
 import os

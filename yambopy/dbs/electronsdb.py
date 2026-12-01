@@ -9,7 +9,7 @@
 #
 import os
 import numpy as np
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy.tools.string import marquee
 from yambopy.tools.funcs import fermi, fermi_array
 from yambopy.lattice import car_red, rec_lat, vol_lat

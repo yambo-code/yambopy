@@ -2,7 +2,7 @@
 
 from yambopy import *
 from yambopy.lattice import point_matching
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 
 class YamboQPRotate():
     """

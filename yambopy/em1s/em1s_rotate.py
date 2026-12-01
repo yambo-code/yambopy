@@ -11,7 +11,7 @@
 import numpy as np
 import os
 import shutil
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy.lattice import car_red, vec_in_list
 from yambopy.kpoints import expand_kpoints
 from yambopy.tools.string import marquee

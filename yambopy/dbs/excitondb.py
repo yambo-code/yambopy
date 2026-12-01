@@ -10,7 +10,7 @@
 import os
 import numpy as np
 import matplotlib.pyplot as plt
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile
 from itertools import product
 from yambopy.units import ha2ev, I
 from yambopy.plot.plotting import add_fig_kwargs,BZ_Wigner_Seitz
@@ -102,7 +102,7 @@ class YamboExcitonDB(object):
 
         """
         path_filename = os.path.join(folder,filename)
-        if not os.path.isfile(path_filename):
+        if not db_isfile(path_filename):
             raise FileNotFoundError("File %s not found in YamboExcitonDB"%path_filename)
 
         # Qpoint

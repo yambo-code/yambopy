@@ -2,6 +2,7 @@ from yambopy import *
 from qepy import *
 from schedulerpy import *
 import os
+from yambopy.io.h5compat import db_isfile
 import subprocess
 from glob import glob
 from copy import deepcopy
@@ -237,7 +238,7 @@ class YamboDG_Optimize():
                     #      
                     if calc and ycalc:
                         yambo_dir = '%s/%s_coarse_grid/%s'%(self.yambo_dir,cg,fg)
-                        if not os.path.isfile('%s/SAVE/ndb.Double_Grid'%yambo_dir):
+                        if not db_isfile('%s/SAVE/ndb.Double_Grid'%yambo_dir):
                             CreateYamboSave(self.prefix,save_type='simple',nscf=calc_dir,elph_path=None,\
                                             database="%s/dg_SAVE"%os.path.abspath(yambo_dir),yambo_exec_path=yambo_exec_path,printIO=False)
                             self.setup_yambo_fg(yambo_dir,self.fg_grids[ig][iff],y_out_dir)
@@ -325,7 +326,7 @@ class YamboDG_Optimize():
         """
         ypp_inp = 'ypp_map.in'
         os_run = self.frontend
-        if os.path.isfile('%s/../%s/ndb.dipoles'%(yambo_fg_dir,yresults_dir)):
+        if db_isfile('%s/../%s/ndb.dipoles'%(yambo_fg_dir,yresults_dir)):
             os_run.add_command('cd %s; cp ../%s/ndb.dipoles* ../SAVE/ ; cp -r ../SAVE .'%(yambo_fg_dir,yresults_dir))
         else:
             os_run.add_command('cd %s; cp -r ../SAVE .'%yambo_fg_dir)
@@ -334,7 +335,7 @@ class YamboDG_Optimize():
         ypp_run = self.frontend
         ypp_run.add_command('cd %s; %s -F %s > ypp_map.log'%(yambo_fg_dir,self.ypp,ypp_inp))
         ypp_run.run()
-        if os.path.isfile('%s/SAVE/ndb.Double_Grid'%yambo_fg_dir):
+        if db_isfile('%s/SAVE/ndb.Double_Grid'%yambo_fg_dir):
             self.yf.msg("  -> Double Grid ready. <-")
             if clean_dg_saves: 
                 os.system('rm -r %s/dg_SAVE/SAVE'%yambo_fg_dir)
@@ -422,7 +423,7 @@ class YamboDG_Optimize():
                         if self.wait_up: self.job_folders.append(temp_dir)
 
                 save_dir = '%s/%s_coarse_grid/%s'%(self.yambo_dir,cg,fg)
-                if os.path.isdir('%s/SAVE'%save_dir) and os.path.isfile('%s/SAVE/ndb.Double_Grid'%save_dir):
+                if os.path.isdir('%s/SAVE'%save_dir) and db_isfile('%s/SAVE/ndb.Double_Grid'%save_dir):
                     
                     if self.yambo_output_is_NOT_there(save_dir,out_yambo) and not self.noyambo:
                         self.yf.msg("Running YAMBO CG %s FG %s..."%(cg,fg))     ############ Run YAMBO FG

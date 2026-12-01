@@ -10,7 +10,7 @@
 import os
 import numpy as np
 import matplotlib.pyplot as plt
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile
 from itertools import product 
 import matplotlib.pyplot as plt
 from yambopy.dbs.latticedb import YamboLatticeDB
@@ -143,7 +143,7 @@ class YamboDipolesDB():
         if not isinstance(lattice,YamboLatticeDB):
             raise ValueError('Invalid type for lattice argument. It must be YamboLatticeDB')
 
-        if not os.path.isfile(filename):
+        if not db_isfile(filename):
             raise FileNotFoundError("error opening %s in YamboLatticeDB"%filename)
 
         with Dataset(filename) as database:

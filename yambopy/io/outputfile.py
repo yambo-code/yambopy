@@ -8,7 +8,7 @@ import re
 from collections import defaultdict
 
 import numpy as np
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 
 from .yambofile import YamboFile
 from yambopy import YamboIn

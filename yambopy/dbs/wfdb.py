@@ -2,7 +2,7 @@
 # Author: MN
 
 from yambopy import *
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 import numpy as np
 from yambopy.tools.string import marquee
 from yambopy.units import I
@@ -34,7 +34,7 @@ class YamboWFDB:
         import numpy as np
         from yambopy.dbs import wfdb
         from yambopy.dbs.latticedb import YamboLatticeDB
-        from netCDF4 import Dataset
+        from yambopy.io.h5compat import Dataset
 
         np.set_printoptions(suppress=True)
 

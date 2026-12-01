@@ -4,7 +4,7 @@
 # This file is part of the yambopy project
 #
 from yambopy import *
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile
 from math import sqrt
 import numpy as np
 from yambopy.tools.string import marquee
@@ -51,7 +51,7 @@ class YamboExcitonPhononDB():
     def __init__(self,lattice,save_excph="./",read_all=True):
         
         # Find databases
-        if os.path.isfile("%s/ndb.excph_gkkp"%save_excph): filename='%s/ndb.excph_gkkp'%save_excph
+        if db_isfile("%s/ndb.excph_gkkp"%save_excph): filename='%s/ndb.excph_gkkp'%save_excph
         else: raise FileNotFoundError("Databases not found.")
         self.frag_filename = filename + "_fragment_"
                     

@@ -3,7 +3,7 @@
 #
 # This file is part of the yambopy project
 #
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy.units import ha2ev,fs2aut,speed_of_light
 import numpy as np
 import sys

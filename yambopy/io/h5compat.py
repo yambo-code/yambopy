@@ -1,0 +1,200 @@
+#
+# License-Identifier: GPL
+#
+# Copyright (C) 2024 The Yambo Team
+#
+# This file is part of the yambopy project
+#
+"""
+Reading of the Lumen databases written with the HDF5-only I/O library
+(code compiled with ``--with-hdf5-only``, databases named ``hdb.<name>``).
+
+Those databases are plain HDF5 files (no NetCDF-4 dimension scales). This module
+provides a ``Dataset`` function that is a drop-in replacement of ``netCDF4.Dataset``
+for reading:
+
+  * a NetCDF file (``ndb.*``, ``ns.*``) is opened with ``netCDF4.Dataset``;
+  * a plain HDF5 file (``hdb.*``) is opened with ``h5py`` and wrapped in a
+    class with the same interface used by yambopy
+    (``.variables[name][...]``, ``.dimensions[name].size``, ``.close()`` ...).
+
+The variables have the same names, types and (numpy, i.e. reversed Fortran) shapes
+of the NetCDF ones, so the readers of yambopy work unchanged.
+
+If a database ``ndb.<name>`` is not found the file ``hdb.<name>`` is tried
+(and vice versa): see :func:`resolve_db`.
+"""
+import os
+from glob import glob
+import numpy as np
+
+try:
+    import netCDF4
+    _has_netcdf = True
+except ImportError:
+    netCDF4 = None
+    _has_netcdf = False
+
+try:
+    import h5py
+    _has_h5py = True
+except ImportError:
+    h5py = None
+    _has_h5py = False
+
+NC_PREFIX  = 'ndb.'
+H5_PREFIX  = 'hdb.'
+
+# Preferred database format when both are available (or when only the name of one is given).
+#  "netcdf" (default): ndb.<name> is used if it exists, hdb.<name> only if ndb.<name> is missing
+#  "hdf5"            : hdb.<name> is used if it exists, ndb.<name> only if hdb.<name> is missing
+# It can be changed with the environment variable YAMBOPY_DB_FORMAT or with set_db_format().
+DB_FORMAT = os.environ.get('YAMBOPY_DB_FORMAT','netcdf').lower()
+
+def set_db_format(fmt):
+    """ Set the preferred format of the databases: "netcdf" (default) or "hdf5" """
+    global DB_FORMAT
+    fmt = fmt.lower()
+    if fmt not in ('netcdf','hdf5'):
+        raise ValueError('Database format must be "netcdf" or "hdf5"')
+    DB_FORMAT = fmt
+
+def resolve_db(filename):
+    """
+    Return the name of an existing database file, so both the NetCDF (``ndb.<name>``) and the
+    HDF5 (``hdb.<name>``) databases of Lumen can be read:
+
+      * the requested file is used if it exists (``ndb.<name>`` is the default name used in yambopy);
+      * if it does not exist, the file with the other prefix is used, when it exists;
+      * if ``DB_FORMAT=="hdf5"`` and both exist, ``hdb.<name>`` is used when ``ndb.<name>`` is requested.
+    """
+    filename = os.fspath(filename)
+    folder, base = os.path.split(filename)
+    if base.startswith(NC_PREFIX):
+        alt = os.path.join(folder, H5_PREFIX+base[len(NC_PREFIX):])
+        if DB_FORMAT=='hdf5' and os.path.exists(alt): return alt
+    elif base.startswith(H5_PREFIX):
+        alt = os.path.join(folder, NC_PREFIX+base[len(H5_PREFIX):])
+    else:
+        return filename
+    if os.path.exists(filename): return filename
+    if os.path.exists(alt): return alt
+    return filename
+
+def db_isfile(filename):
+    """ ``os.path.isfile`` that accepts both the ``ndb.`` and the ``hdb.`` name """
+    return os.path.isfile(resolve_db(filename))
+
+def db_glob(pattern):
+    """ ``glob`` that returns both the ``ndb.`` and the ``hdb.`` databases matching the pattern """
+    folder, base = os.path.split(pattern)
+    out = glob(pattern)
+    for old,new in ((NC_PREFIX,H5_PREFIX),(H5_PREFIX,NC_PREFIX)):
+        if base.startswith(old):
+            out += glob(os.path.join(folder, new+base[len(old):]))
+    return sorted(set(out))
+
+def is_lumen_hdf5(filename):
+    """ True if the file is a plain HDF5 file (written by Lumen compiled with --with-hdf5-only) """
+    if not _has_h5py: return False
+    try:
+        if not os.path.isfile(filename) or not h5py.is_hdf5(filename): return False
+        with h5py.File(filename,'r') as f:
+            return '_NCProperties' not in f.attrs
+    except OSError:
+        return False
+
+# default NetCDF fill values (NC_FILL_*) by numpy type
+_NC_DEFAULT_FILL = {'f4':9.969209968386869e+36,'f8':9.969209968386869e+36,'i4':-2147483647,'i1':-127,'i2':-32767}
+
+class H5Dimension():
+    """ Minimal equivalent of netCDF4.Dimension """
+    def __init__(self,name,size,unlimited=False):
+        self.name = name
+        self.size = int(size)
+        self._unlimited = unlimited
+    def __len__(self): return self.size
+    def isunlimited(self): return self._unlimited
+    def __repr__(self): return "<H5Dimension '%s': size = %d>"%(self.name,self.size)
+
+class H5Variable():
+    """ Minimal equivalent of netCDF4.Variable (read only) """
+    def __init__(self,dset):
+        self._dset = dset
+        self.name  = dset.name.strip('/')
+        self.dtype = dset.dtype
+        self.shape = dset.shape
+        self.ndim  = len(dset.shape)
+        self.size  = int(np.prod(dset.shape)) if dset.shape else 1
+        names = dset.attrs.get('dim_names',None)
+        if names is None:
+            self.dimensions = tuple('dim_%d_%d'%(self.ndim-i,s) for i,s in enumerate(self.shape))
+        else:
+            # the names are stored in Fortran order, netCDF4 uses the C (numpy) order
+            names = [n.decode().strip() if isinstance(n,bytes) else str(n).strip() for n in np.atleast_1d(names)]
+            self.dimensions = tuple(names[::-1])
+    def __getitem__(self,key):
+        data = self._dset[key]
+        # netCDF4 returns masked arrays (e.g. the use of ".data") where the default fill values,
+        # i.e. the elements never written, are masked: keep the same behaviour
+        data = np.asarray(data)
+        fill = _NC_DEFAULT_FILL.get(data.dtype.str.lstrip('<>=|'))
+        if fill is None: return np.ma.masked_array(data)
+        return np.ma.masked_array(data,mask=(data==np.array(fill,dtype=data.dtype)))
+    def __len__(self): return self.shape[0]
+    def getValue(self): return self[...]
+    def ncattrs(self): return [k for k in self._dset.attrs.keys() if k!='dim_names']
+    def getncattr(self,name): return self._dset.attrs[name]
+    def __repr__(self): return "<H5Variable '%s': dtype %s, shape %s>"%(self.name,self.dtype,self.shape)
+
+class H5Dataset():
+    """ Minimal equivalent of netCDF4.Dataset (read only) for the Lumen HDF5-only databases """
+    data_model = 'HDF5-LUMEN'
+    def __init__(self,filename,mode='r',*args,**kwargs):
+        if mode not in ('r',):
+            raise ValueError("The Lumen HDF5 databases can be opened in read mode only")
+        self.filepath_ = os.fspath(filename)
+        self._f = h5py.File(self.filepath_,'r')
+        self.variables  = {}
+        self.dimensions = {}
+        self.groups     = {}
+        self.parent     = None
+        for name in self._f.keys():
+            obj = self._f[name]
+            if not isinstance(obj,h5py.Dataset): continue
+            var = H5Variable(obj)
+            self.variables[name] = var
+            names = obj.attrs.get('dim_names',None)
+            if names is None: continue
+            names = [n.decode().strip() if isinstance(n,bytes) else str(n).strip() for n in np.atleast_1d(names)]
+            for dname,size,maxs in zip(names[::-1],obj.shape,(obj.maxshape if obj.maxshape else obj.shape)):
+                unlim = maxs is None
+                if dname in self.dimensions:
+                    old = self.dimensions[dname]
+                    old.size = max(old.size,int(size))
+                    old._unlimited = old._unlimited or unlim
+                else:
+                    self.dimensions[dname] = H5Dimension(dname,size,unlim)
+    def filepath(self): return self.filepath_
+    def isopen(self): return bool(self._f)
+    def close(self):
+        if self._f: self._f.close()
+    def ncattrs(self): return []
+    def __enter__(self): return self
+    def __exit__(self,*args): self.close()
+    def __contains__(self,name): return name in self.variables
+    def __getitem__(self,name): return self.variables[name]
+    def __repr__(self): return "<H5Dataset '%s': %d variables>"%(self.filepath_,len(self.variables))
+
+def Dataset(filename,mode='r',*args,**kwargs):
+    """
+    Drop-in replacement of ``netCDF4.Dataset``:
+    opens NetCDF files with netCDF4 and the plain HDF5 databases (``hdb.*``) of Lumen with h5py.
+    """
+    filename = os.fspath(filename)
+    if mode=='r':
+        filename = resolve_db(filename)
+        if is_lumen_hdf5(filename): return H5Dataset(filename,mode,*args,**kwargs)
+    if not _has_netcdf:
+        raise ImportError("netCDF4 is needed to read %s"%filename)
+    return netCDF4.Dataset(filename,mode,*args,**kwargs)

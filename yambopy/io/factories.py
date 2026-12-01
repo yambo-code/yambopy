@@ -229,7 +229,7 @@ def copy_pp(self):
     import os
     import glob
     import shutil
-    from netCDF4 import Dataset
+    from yambopy.io.h5compat import Dataset
     nospin_task = self.get_vars('nospin_task')
     spin_bands = self.get_vars('spin_bands')
     src = os.path.join(nospin_task.path,'run')
@@ -237,7 +237,8 @@ def copy_pp(self):
     if not os.path.isdir(dst): os.mkdir(dst)
 
     #link all the pp files
-    ppfiles = glob.glob(os.path.join(src,'ndb.pp*'))
+    from yambopy.io.h5compat import db_glob
+    ppfiles = db_glob(os.path.join(src,'ndb.pp*'))
     for ppfile_path in ppfiles:
         ppfile = os.path.basename(ppfile_path)
         shutil.copy(ppfile_path,os.path.join(dst,ppfile))

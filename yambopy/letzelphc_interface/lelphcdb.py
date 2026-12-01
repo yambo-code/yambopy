@@ -8,7 +8,7 @@
 # This file is part of the yambopy project
 #
 import numpy as np
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy.tools.string import marquee
 from yambopy.units import ha2ev
 from yambopy.kpoints import build_ktree, find_kpt

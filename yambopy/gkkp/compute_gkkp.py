@@ -12,6 +12,7 @@ from yambopy.common.calculation_manager import check_qe_completed, shell_qe_run
 from yambopy.io.iofile import YamboIO
 from schedulerpy import Scheduler
 import os
+from yambopy.io.h5compat import db_isfile
 from copy import deepcopy
 
 class YamboGkkpCompute():
@@ -174,7 +175,7 @@ class YamboGkkpCompute():
         if os.path.isdir(save_dir):
             self.yf.msg('SAVE folder found!')
             self.is_SAVE_there = True
-            if os.path.isfile('%s/ndb.elph_gkkp'%save_dir) or os.path.isfile('%s/ndb.elph_gkkp_expanded'%save_dir):
+            if db_isfile('%s/ndb.elph_gkkp'%save_dir) or db_isfile('%s/ndb.elph_gkkp_expanded'%save_dir):
                 self.yf.msg('ndb.elph databases already found!')
                 self.are_gkkp_there = True
             else:

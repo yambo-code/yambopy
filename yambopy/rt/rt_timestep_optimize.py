@@ -2,6 +2,7 @@ from yambopy import *
 from schedulerpy import *
 import time
 import os
+from yambopy.io.h5compat import db_isfile
 from copy import deepcopy
 overflow = 1e8
 
@@ -174,7 +175,7 @@ class YamboRTStep_Optimize():
         the 'negf' argument is appended which causes the calculation to crash
         *after* the dipoles are computed.
         """
-        if not os.path.isfile('%s/%s/ndb.dipoles'%(self.RUN_path,DIP_folder)):
+        if not db_isfile('%s/%s/ndb.dipoles'%(self.RUN_path,DIP_folder)):
             # Input...
             ydipoles = YamboIn()
             ydipoles.arguments.append('dipoles')

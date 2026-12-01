@@ -5,7 +5,7 @@
 #
 import os
 import numpy as np
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy.tools.string import marquee
 
 class YamboBZgridsDB(object):

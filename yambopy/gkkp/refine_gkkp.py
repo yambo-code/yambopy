@@ -1,7 +1,7 @@
 from yambopy import *
 import numpy as np
 import matplotlib.pyplot as plt
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 import os
 from yambopy.plot.plotting import BZ_Wigner_Seitz
 from yambopy.kpoints import expand_kpoints

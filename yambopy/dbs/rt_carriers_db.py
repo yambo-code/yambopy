@@ -1,7 +1,7 @@
 """
 Module that manages the parsing of the ``ndb.RT_carriers`` database created by `yambo_rt`.
 """
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy.units import ha2ev
 from yambopy.plot.spectra import get_spectra
 

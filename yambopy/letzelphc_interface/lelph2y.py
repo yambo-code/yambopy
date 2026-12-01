@@ -1,5 +1,5 @@
 import numpy as np
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 import os
 from yambopy.tools.string import marquee
 from yambopy.lattice import rec_lat, red_car

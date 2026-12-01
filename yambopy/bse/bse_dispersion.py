@@ -9,6 +9,7 @@
 #
 import os
 from glob import glob
+from yambopy.io.h5compat import db_glob
 from qepy.lattice import Path
 from yambopy import *
 from yambopy.units import *
@@ -36,7 +37,7 @@ class ExcitonDispersion():
         if not isinstance(lattice,YamboLatticeDB):
             raise ValueError('Invalid type for lattice argument. It must be YamboLatticeDB')
         
-        files   = glob(folder+'/ndb.BS_diago_Q*')
+        files   = db_glob(folder+'/ndb.BS_diago_Q*')
         nqpoints  = len(files)
 
         # Check

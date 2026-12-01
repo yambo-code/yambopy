@@ -1,4 +1,4 @@
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 from yambopy import LetzElphElectronPhononDB,ConvertElectronPhononDB
 import os
 import shutil

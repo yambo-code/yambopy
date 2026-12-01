@@ -3,7 +3,7 @@
 # This file is part of the yambopy project
 #
 import os
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile
 import numpy as np
 from itertools import product
 from yambopy import YamboLatticeDB
@@ -32,7 +32,7 @@ class YamboBSEKernelDB(object):
         """Initialize this class from a ndb.BS_PAR_Q# file."""
         filename = 'ndb.BS_PAR_Q%d' % Qpt
         path_filename = os.path.join(folder, filename)
-        if not os.path.isfile(path_filename):
+        if not db_isfile(path_filename):
             raise FileNotFoundError(f"File {path_filename} not found in YamboExcitonDB")
 
         with Dataset(path_filename) as database:

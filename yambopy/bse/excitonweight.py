@@ -14,7 +14,7 @@ from yambopy.lattice import red_car
 from yambopy.kpoints import get_path
 from yambopy.dbs.latticedb import YamboLatticeDB
 from itertools import product
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset
 
 class YamboExcitonWeight(object):
     """

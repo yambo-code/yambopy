@@ -11,7 +11,7 @@ import os
 import shutil
 import numpy as np
 import matplotlib.pyplot as plt
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile
 from yambopy.lattice import rec_lat, car_red
 from yambopy.tools.string import marquee
 
@@ -55,7 +55,7 @@ class YamboStaticScreeningDB(object):
 
         #read em1s database
         if not os.path.isfile("%s/%s"%(self.em1s,self.filename)): 
-            if os.path.isfile("%s/%s"%(self.em1s,'ndb.pp')): self.filename = 'ndb.pp' # check for ppa instead of static screening
+            if db_isfile("%s/%s"%(self.em1s,'ndb.pp')): self.filename = 'ndb.pp' # check for ppa instead of static screening
             else: raise FileNotFoundError("File %s not found."%self.filename)
 
         try:
@@ -179,7 +179,7 @@ class YamboStaticScreeningDB(object):
   
         if self.cutoff!='none' and not self.no_cutoff:
 
-            if os.path.isfile('%s/ndb.cutoff'%self.em1s):
+            if db_isfile('%s/ndb.cutoff'%self.em1s):
                 try:
                     database = Dataset("%s/ndb.cutoff"%self.em1s, 'r')
                     q_p_G_RE = np.array(database.variables["CUT_BARE_QPG"][:,:,0].T)

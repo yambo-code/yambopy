@@ -9,7 +9,7 @@ import numpy as np
 
 #we try to use netcdf
 try:
-    from netCDF4 import Dataset
+    from yambopy.io.h5compat import Dataset
 except ImportError:
     _has_netcdf = False
 else:

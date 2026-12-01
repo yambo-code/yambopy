@@ -8,7 +8,7 @@
 # This file is part of the yambopy project
 #
 from yambopy import *
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile
 from math import sqrt
 import numpy as np
 from yambopy.tools.string import marquee
@@ -58,8 +58,8 @@ class YamboElectronPhononDB():
         self.lattice = lattice
 
         # Find correct database names
-        if os.path.isfile("%s/ndb.elph_gkkp"%folder_gkkp): filename='%s/ndb.elph_gkkp'%folder_gkkp
-        elif os.path.isfile("%s/ndb.elph_gkkp_expanded"%folder_gkkp): filename='%s/ndb.elph_gkkp_expanded'%folder_gkkp
+        if db_isfile("%s/ndb.elph_gkkp"%folder_gkkp): filename='%s/ndb.elph_gkkp'%folder_gkkp
+        elif db_isfile("%s/ndb.elph_gkkp_expanded"%folder_gkkp): filename='%s/ndb.elph_gkkp_expanded'%folder_gkkp
         else: filename = "%s/%s"%(folder_gkkp,filename)
         self.frag_filename = filename + "_fragment_"
         self.are_bare_there = False

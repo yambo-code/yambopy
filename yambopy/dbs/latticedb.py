@@ -9,7 +9,7 @@
 #
 import os
 import numpy as np
-from netCDF4 import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile
 from yambopy.tools.jsonencoder import JsonDumper, JsonLoader
 from yambopy.lattice import vol_lat, rec_lat, car_red
 from yambopy.kpoints import expand_kpoints,make_kpositive
@@ -44,7 +44,7 @@ class YamboLatticeDB(object):
     def from_db_file(cls,filename='ns.db1',Expand=True,atol=1e-6):
         """ Initialize YamboLattice from a local dbfile """
 
-        if not os.path.isfile(filename):
+        if not db_isfile(filename):
             raise FileNotFoundError("error opening %s in YamboLatticeDB"%filename)
 
         with Dataset(filename) as database:
