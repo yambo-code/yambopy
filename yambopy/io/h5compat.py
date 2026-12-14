@@ -7,21 +7,21 @@
 #
 """
 Reading of the Lumen databases written with the HDF5-only I/O library
-(code compiled with ``--with-hdf5-only``, databases named ``hdb.<name>``).
+(code compiled with ``--with-hdf5-only``, databases named ``<name>.calc.h5``, static ones ``<name>.core.h5``).
 
 Those databases are plain HDF5 files (no NetCDF-4 dimension scales). This module
 provides a ``Dataset`` function that is a drop-in replacement of ``netCDF4.Dataset``
 for reading:
 
   * a NetCDF file (``ndb.*``, ``ns.*``) is opened with ``netCDF4.Dataset``;
-  * a plain HDF5 file (``hdb.*``, ``hs.*``) is opened with ``h5py`` and wrapped in a
+  * a plain HDF5 file (``*.calc.h5``, ``*.core.h5``) is opened with ``h5py`` and wrapped in a
     class with the same interface used by yambopy
     (``.variables[name][...]``, ``.dimensions[name].size``, ``.close()`` ...).
 
 The variables have the same names, types and (numpy, i.e. reversed Fortran) shapes
 of the NetCDF ones, so the readers of yambopy work unchanged.
 
-If a database ``ndb.<name>`` is not found the file ``hdb.<name>`` is tried
+If a database ``ndb.<name>`` is not found the file ``<name>.calc.h5`` is tried
 (and vice versa): see :func:`resolve_db`.
 """
 import os
@@ -42,17 +42,17 @@ except ImportError:
     h5py = None
     _has_h5py = False
 
-NC_PREFIX  = 'ndb.'
-H5_PREFIX  = 'hdb.'
-# static databases (SAVE): ns.<name> (NetCDF) / hs.<name> (HDF5)
+# Database file names:
+#   NetCDF ndb.<name> (databases), ns.<name> (static, i.e. SAVE)
+#   HDF5   <name>.calc.h5 (databases), <name>.core.h5 (static)
+NC_PREFIX        = 'ndb.'
 NC_STATIC_PREFIX = 'ns.'
-H5_STATIC_PREFIX = 'hs.'
-# (NetCDF prefix, HDF5 prefix) of the databases
-_PREFIX_PAIRS = ((NC_PREFIX,H5_PREFIX),(NC_STATIC_PREFIX,H5_STATIC_PREFIX))
+H5_SUFFIX        = '.calc.h5'
+H5_STATIC_SUFFIX = '.core.h5'
 
 # Preferred database format when both are available (or when only the name of one is given).
-#  "netcdf" (default): ndb.<name> is used if it exists, hdb.<name> only if ndb.<name> is missing
-#  "hdf5"            : hdb.<name> is used if it exists, ndb.<name> only if hdb.<name> is missing
+#  "netcdf" (default): ndb.<name> is used if it exists, <name>.calc.h5 only if ndb.<name> is missing
+#  "hdf5"            : <name>.calc.h5 is used if it exists, ndb.<name> only if it is missing
 # It can be changed with the environment variable YAMBOPY_DB_FORMAT or with set_db_format().
 DB_FORMAT = os.environ.get('YAMBOPY_DB_FORMAT','netcdf').lower()
 
@@ -64,43 +64,50 @@ def set_db_format(fmt):
         raise ValueError('Database format must be "netcdf" or "hdf5"')
     DB_FORMAT = fmt
 
+def _split_name(base):
+    """ (kind,root,is_h5) of the name of a database file, kind is 'db' or 'static'; None if it is not a database """
+    for kind,nc,h5 in (('db',NC_PREFIX,H5_SUFFIX),('static',NC_STATIC_PREFIX,H5_STATIC_SUFFIX)):
+        if base.startswith(nc): return kind,base[len(nc):],False
+        if base.endswith(h5) and len(base)>len(h5): return kind,base[:-len(h5)],True
+    return None
+
+def _join_name(kind,root,is_h5):
+    """ Inverse of _split_name """
+    if kind=='db': return root+H5_SUFFIX if is_h5 else NC_PREFIX+root
+    return root+H5_STATIC_SUFFIX if is_h5 else NC_STATIC_PREFIX+root
+
 def resolve_db(filename):
     """
     Return the name of an existing database file, so both the NetCDF (``ndb.<name>``, ``ns.<name>``)
-    and the HDF5 (``hdb.<name>``, ``hs.<name>``) databases of Lumen can be read:
+    and the HDF5 (``<name>.calc.h5``, ``<name>.core.h5``) databases of Lumen can be read:
 
       * the requested file is used if it exists (``ndb.``/``ns.`` are the default names used in yambopy);
-      * if it does not exist, the file with the other prefix is used, when it exists;
+      * if it does not exist, the file with the other format is used, when it exists;
       * if ``DB_FORMAT=="hdf5"`` and both exist, the HDF5 one is used when the NetCDF name is requested.
     """
     filename = os.fspath(filename)
     folder, base = os.path.split(filename)
-    for nc,h5 in _PREFIX_PAIRS:
-        if base.startswith(nc):
-            alt = os.path.join(folder, h5+base[len(nc):])
-            if DB_FORMAT=='hdf5' and os.path.exists(alt): return alt
-            break
-        if base.startswith(h5):
-            alt = os.path.join(folder, nc+base[len(h5):])
-            break
-    else:
-        return filename
+    parts = _split_name(base)
+    if parts is None: return filename
+    kind,root,is_h5 = parts
+    alt = os.path.join(folder, _join_name(kind,root,not is_h5))
+    if DB_FORMAT=='hdf5' and not is_h5 and os.path.exists(alt): return alt
     if os.path.exists(filename): return filename
     if os.path.exists(alt): return alt
     return filename
 
 def db_isfile(filename):
-    """ ``os.path.isfile`` that accepts both the ``ndb.`` and the ``hdb.`` name """
+    """ ``os.path.isfile`` that accepts both the NetCDF and the HDF5 name """
     return os.path.isfile(resolve_db(filename))
 
 def db_glob(pattern):
     """ ``glob`` that returns both the NetCDF and the HDF5 databases matching the pattern """
     folder, base = os.path.split(pattern)
     out = glob(pattern)
-    for nc,h5 in _PREFIX_PAIRS:
-        for old,new in ((nc,h5),(h5,nc)):
-            if base.startswith(old):
-                out += glob(os.path.join(folder, new+base[len(old):]))
+    parts = _split_name(base)
+    if parts is not None:
+        kind,root,is_h5 = parts
+        out += glob(os.path.join(folder, _join_name(kind,root,not is_h5)))
     return sorted(set(out))
 
 def is_lumen_hdf5(filename):
@@ -156,6 +163,43 @@ class H5Variable():
     def getncattr(self,name): return self._dset.attrs[name]
     def __repr__(self): return "<H5Variable '%s': dtype %s, shape %s>"%(self.name,self.dtype,self.shape)
 
+# ---------------------------------------------------------------------------------------------
+# The NetCDF databases store several parameters packed in a single array (PARS, X_PARS_1, ...);
+# Lumen compiled with --with-hdf5-only writes them as separate variables. To keep the readers
+# unchanged the packed array is rebuilt here, on the fly, from the separate variables.
+# database name (start of the file name) -> {packed variable: [separate variables, in order]}
+# ---------------------------------------------------------------------------------------------
+_PACKED = {
+ 'elph_gkkp'      : {'PARS':['ELPH_Phonon_modes','ELPH_Q_points','ELPH_K_points','ELPH_El_PH_bands',
+                             'ELPH_Using_the_Q_grid','ELPH_Bare_interaction','ELPH_Debye_Waller']},
+ 'dipoles'        : {'PARS':['DIP_band_range','DIP_band_range_limits','DIP_e_h_energy_range','RL_vectors_in_the_sum',
+                             'r_Vnl_included','Bands_ordered','Direct_v_evaluation']},
+ 'em1s'           : {'X_PARS_1':['X_matrix_size','X_band_range','X_e_h_energy_range'],
+                     'X_PARS_3':['X_poles','RL_vectors_in_the_sum','r_Vnl_included','Field_direction',
+                                 'BZ_energy_Double_Grid','BZ_energy_DbGd_points','BZ_Q_point_size_factor']},
+ 'Double_Grid'    : {'PARS':['FineGd_Bands','FineGd_Number_of_pts_Energy_grid','Xk_FGbare_N',
+                             'FineGd_Number_of_pts_fine_coarse_IBZ_map','FineGd_Number_of_pts_fine_coarse_BZ_map']},
+ 'QP'             : {'PARS':['qp_nb','qp_nk','QP_tot_states','GWo_SC_iterations','GW_SC_iterations','qp_desc_n']},
+ 'gops'           : {'PARS':['nsym','ng_closed','n_g_shells']},
+ 'kb_pp'          : {'PARS':['n_atoms_species_max','n_atomic_species','pp_n_l_times_proj_max','pp_n_l_max']},
+}
+
+class H5PackedVariable():
+    """ Read only variable made by joining (rebuilt PARS-like array) separate variables of the file """
+    def __init__(self,name,variables):
+        self.name = name
+        self._data = np.concatenate([np.ravel(np.asarray(v._dset[...])).astype('f4') for v in variables])
+        self.dtype = self._data.dtype
+        self.shape = self._data.shape
+        self.ndim  = 1
+        self.size  = self._data.size
+        self.dimensions = ('D_%010d'%self.size,)
+    def __getitem__(self,key): return np.ma.masked_array(self._data[key])
+    def __len__(self): return self.shape[0]
+    def getValue(self): return self[...]
+    def ncattrs(self): return []
+    def __repr__(self): return "<H5PackedVariable '%s': shape %s>"%(self.name,self.shape)
+
 class H5Dataset():
     """ Minimal equivalent of netCDF4.Dataset (read only) for the Lumen HDF5-only databases """
     data_model = 'HDF5-LUMEN'
@@ -184,6 +228,16 @@ class H5Dataset():
                     old._unlimited = old._unlimited or unlim
                 else:
                     self.dimensions[dname] = H5Dimension(dname,size,unlim)
+        self._rebuild_packed()
+    def _rebuild_packed(self):
+        base = os.path.basename(self.filepath_).split('.')[0]
+        for root,packed in _PACKED.items():
+            if not base.startswith(root): continue
+            for pname,names in packed.items():
+                if pname in self.variables: continue
+                found = [self.variables[n] for n in names if n in self.variables]
+                if found: self.variables[pname] = H5PackedVariable(pname,found)
+            break
     def filepath(self): return self.filepath_
     def isopen(self): return bool(self._f)
     def close(self):
@@ -198,7 +252,7 @@ class H5Dataset():
 def Dataset(filename,mode='r',*args,**kwargs):
     """
     Drop-in replacement of ``netCDF4.Dataset``:
-    opens NetCDF files with netCDF4 and the plain HDF5 databases (``hdb.*``, ``hs.*``) of Lumen with h5py.
+    opens NetCDF files with netCDF4 and the plain HDF5 databases (``*.calc.h5``, ``*.core.h5``) of Lumen with h5py.
     """
     filename = os.fspath(filename)
     if mode=='r':
