@@ -35,7 +35,7 @@ Modules:
 
     em1s
         - YamboEm1sRotate: rotate em1s from IBZ to BZ
-        - YamboEm1sExpand: expand em1s from unit cell to supercell [IN DEVELOPMENT]
+        - YamboEm1sRemap: remap (fold) the static screening of a unit cell onto a supercell (any q, symmetries)
     analyse:
         - YamboAnalyser: read .json files generated with yamboout and plot them together
 """

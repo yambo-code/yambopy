@@ -1,0 +1,208 @@
+"""
+Tests of the remapping of the static screening from a unit cell to a supercell.
+
+The screening is replaced by an analytic model kernel with the full space-group
+symmetry of a zincblende (symmorphic) or diamond (non-symmorphic) crystal
+
+    K(p,p') = sum_a exp[-i (p-p').tau_a] h(p,p')      (0 unless p-p' is a UC reciprocal vector)
+
+that can be evaluated exactly in any cell. The IBZ unit-cell screening is built from the
+model, remapped to supercells with several q-points and compared with the model evaluated
+directly in the supercell.
+"""
+import itertools
+import os
+import numpy as np
+import pytest
+
+from yambopy.lattice import rec_lat
+from yambopy.em1s.em1s_remap import ScreeningRemapper, remap_static_screening
+
+A0 = 10.0
+LAT = A0/2*np.array([[0, 1, 1], [1, 0, 1], [1, 1, 0]], dtype=float)
+
+
+def td_group():
+    ops = []
+    for perm in itertools.permutations(range(3)):
+        for signs in itertools.product([1, -1], repeat=3):
+            if np.prod(signs) != 1: continue
+            m = np.zeros((3, 3))
+            for i, p in enumerate(perm): m[i, p] = signs[i]
+            ops.append(m)
+    return np.array(ops)
+
+
+def crystal(kind):
+    """returns sym, tau, trev, atomic positions"""
+    td = td_group()
+    atoms = np.array([[0, 0, 0], [1, 1, 1]], dtype=float)*A0/4
+    if kind == 'zincblende_trev':           # Td + time reversal (second half is -R)
+        sym = np.concatenate([td, -td])
+        tau = np.zeros((48, 3))
+        trev = np.array([False]*24 + [True]*24)
+    elif kind == 'diamond':                 # Oh with fractional translations
+        sym = np.concatenate([td, -td])
+        tau = np.concatenate([np.zeros((24, 3)), np.tile(atoms[1], (24, 1))])
+        trev = np.zeros(48, dtype=bool)
+    elif kind == 'diamond_trev_full':       # Oh (fractional translations) doubled with time reversal: 96 ops, -R for the second half
+        sym0 = np.concatenate([td, -td])
+        tau0 = np.concatenate([np.zeros((24, 3)), np.tile(atoms[1], (24, 1))])
+        sym = np.concatenate([sym0, -sym0])
+        tau = np.concatenate([tau0, tau0])
+        trev = np.array([False]*48 + [True]*48)
+    else:
+        raise ValueError(kind)
+    return sym, tau, trev, atoms
+
+
+def model(p, pp, atoms, rlat):
+    """exact kernel between absolute momenta p (n,3) and pp (m,3), cartesian units (no 2pi)"""
+    s = 3.0
+    n2 = lambda x: (2*np.pi)**2*np.sum(x**2, axis=1)
+    h = (np.exp(-s*n2(p))[:, None]*np.exp(-s*n2(pp))[None, :]
+         * (1.0 + 0.7*(2*np.pi)**2*(p @ pp.T) + 0.2*n2(p)[:, None]))
+    d = p[:, None, :] - pp[None, :, :]
+    # d must be in the UC reciprocal lattice
+    red = d @ np.linalg.inv(rlat.T).T
+    inlat = np.abs(red - np.rint(red)).max(axis=-1) < 1e-6
+    struct = sum(np.exp(-2j*np.pi*(d @ a)) for a in atoms)
+    return np.where(inlat, h*struct, 0.0)
+
+
+def make_uc(kind, N=6, gcut=2.6):
+    sym, tau, trev, atoms = crystal(kind)
+    rlat = rec_lat(LAT)
+    # symmetric sphere of reciprocal vectors
+    rng = range(-6, 7)
+    gl = np.array([n for n in itertools.product(rng, repeat=3)])
+    gcar = gl @ rlat
+    keep = np.linalg.norm(gcar, axis=1) < gcut*np.linalg.norm(rlat[0])
+    gcar = gcar[keep]
+    order = np.argsort(np.linalg.norm(gcar, axis=1), kind='stable')
+    gcar = gcar[order]
+    # IBZ q-points of the N^3 Gamma-centred grid
+    pts = np.array(list(itertools.product(range(N), repeat=3)))/N
+    seen, ibz = set(), []
+    for pt in pts:
+        q = pt @ rlat
+        if tuple(np.round(np.round(pt, 8) % 1.0, 6)) in seen: continue
+        ibz.append(q)
+        for R in sym:
+            red = np.linalg.solve(rlat.T, R @ q)
+            seen.add(tuple(np.round(np.round(red, 8) % 1.0, 6)))
+    ibz = np.array(ibz)
+    X = np.array([model(q + gcar, q + gcar, atoms, rlat) for q in ibz])
+    return dict(sym=sym, tau=tau, trev=trev, atoms=atoms, g=gcar, q=ibz, X=X, rlat=rlat)
+
+
+SC_MATRICES = {
+    'diag2':  np.diag([2, 1, 1]),
+    'skew2':  np.array([[1, 1, 0], [-1, 1, 0], [0, 0, 1]]),
+    'diag3':  np.diag([1, 1, 3]),
+}
+
+
+def run_case(kind, mname, nq=6, seed=0, N=6):
+    uc = make_uc(kind, N=N)
+    M = SC_MATRICES[mname]
+    lat_sc = M @ LAT
+    rlat_sc = rec_lat(lat_sc)
+    rng = np.random.default_rng(seed)
+    # supercell g-list: small sphere of the SC reciprocal lattice
+    gl = np.array(list(itertools.product(range(-5, 6), repeat=3)))
+    gsc = gl @ rlat_sc
+    gsc = gsc[np.linalg.norm(gsc, axis=1) < 1.3*np.linalg.norm(uc['rlat'][0])]
+    gsc = gsc[np.argsort(np.linalg.norm(gsc, axis=1), kind='stable')]
+    # supercell q-points: any point of the (finer) UC grid, Gamma and "kappa" points included
+    qred = rng.integers(0, N, size=(nq, 3))/N
+    qred[0] = 0.
+    qsc = qred @ uc['rlat']
+    Xsc, status = remap_static_screening(LAT, uc['sym'], uc['tau'], uc['trev'], uc['q'], uc['g'], uc['X'], qsc, gsc)
+    err = 0.
+    nmap = 0
+    for iq, q in enumerate(qsc):
+        P = q + gsc
+        exact = model(P, P, uc['atoms'], uc['rlat'])
+        ok = status[iq] == 0
+        m = ok[:, None] & ok[None, :]
+        err = max(err, np.abs(Xsc[iq] - exact)[m].max())
+        nmap += ok.sum()
+        # the elements that were not remapped are zero
+        assert np.all(Xsc[iq][~m] == 0)
+    return err, nmap, status, Xsc
+
+
+@pytest.mark.parametrize('kind', ['zincblende_trev', 'diamond', 'diamond_trev_full'])
+@pytest.mark.parametrize('mname', ['diag2', 'skew2', 'diag3'])
+def test_remap_matches_model(kind, mname):
+    err, nmap, status, X = run_case(kind, mname)
+    assert (status != 1).all(), "all the Q classes must be in the unit-cell grid"
+    assert nmap > 150, "too few elements remapped"
+    assert err < 1e-12
+
+
+def test_diamond_requires_fractional_translations():
+    """Dropping the fractional translations must break the diamond remapping (the test has teeth)"""
+    uc = make_uc('diamond')
+    gl = np.array(list(itertools.product(range(-4, 5), repeat=3)))
+    rlat_sc = rec_lat(np.diag([2, 1, 1]) @ LAT)
+    gsc = gl @ rlat_sc
+    gsc = gsc[np.linalg.norm(gsc, axis=1) < 1.0*np.linalg.norm(uc['rlat'][0])]
+    qsc = (np.array([[1, 0, 0]])/6.) @ uc['rlat']
+    X1, s1 = remap_static_screening(LAT, uc['sym'], uc['tau'], uc['trev'], uc['q'], uc['g'], uc['X'], qsc, gsc)
+    X0, s0 = remap_static_screening(LAT, uc['sym'], 0*uc['tau'], uc['trev'], uc['q'], uc['g'], uc['X'], qsc, gsc)
+    assert (s1 == 0).any() and np.abs(X1 - X0).max() > 1e-3
+
+
+def test_symmetry_consistency_check():
+    uc = make_uc('diamond')
+    rm = ScreeningRemapper(LAT, uc['sym'], uc['tau'], uc['trev'], uc['q'], uc['g'], uc['X'])
+    dev, ref, n = rm.check_symmetries()
+    assert n > 0 and dev < 1e-12
+    # a wrong translation must be detected
+    rm_bad = ScreeningRemapper(LAT, uc['sym'], 0*uc['tau'], uc['trev'], uc['q'], uc['g'], uc['X'])
+    dev, ref, n = rm_bad.check_symmetries()
+    assert dev > 1e-3
+
+
+def test_missing_class_is_flagged():
+    """a q-point not commensurate with the unit-cell grid is reported, not silently remapped"""
+    uc = make_uc('zincblende_trev')
+    gsc = np.zeros((1, 3))
+    qsc = np.array([[1/8., 0, 0]]) @ uc['rlat']
+    X, status = remap_static_screening(LAT, uc['sym'], uc['tau'], uc['trev'], uc['q'], uc['g'], uc['X'], qsc, gsc)
+    assert status[0, 0] == 1 and X[0, 0, 0] == 0
+
+
+# ---------------------------------------------------------------------------
+# real Yambo data (skipped when not available)
+# ---------------------------------------------------------------------------
+SI = '/home/attacc/SOFTWARE/lumen-tests/TESTS/MAIN/Si_bulk/RT/ROBOT_Nr_5'
+SI_SAVE = os.path.join(SI, 'SAVE')
+SI_EM1S = os.path.join(SI, '03_coll_SEX-serial-mixed-precision')
+
+
+@pytest.mark.skipif(not os.path.isfile(os.path.join(SI_EM1S, 'ndb.em1s_fragment_3')), reason="Si test data not available")
+def test_identity_remap_and_roundtrip(tmp_path):
+    from yambopy.em1s.em1s_remap import YamboEm1sRemap
+    from yambopy.dbs.em1sdb import YamboStaticScreeningDB
+    rm = YamboEm1sRemap(SI_SAVE, SI_EM1S, SI_SAVE, SI_EM1S, verbose=False)
+    X = rm.remap()
+    assert (rm.status == 0).all() and rm.ng_ok == X.shape[1]
+    ref = YamboStaticScreeningDB(save=SI_SAVE, em1s=SI_EM1S)
+    np.testing.assert_allclose(X, ref.X, atol=1e-7)
+    out = str(tmp_path/'out')
+    rm.write(out)
+    new = YamboStaticScreeningDB(save=SI_SAVE, em1s=out)
+    np.testing.assert_allclose(new.X, ref.X, atol=1e-7)
+    assert rm.compare() < 1e-7
+
+
+@pytest.mark.skipif(not os.path.isfile(os.path.join(SI_EM1S, 'ndb.em1s_fragment_3')), reason="Si test data not available")
+def test_real_data_symmetry_consistency():
+    from yambopy.em1s.em1s_remap import YamboEm1sRemap
+    rm = YamboEm1sRemap(SI_SAVE, SI_EM1S, SI_SAVE, SI_EM1S, verbose=False)
+    dev, ref, n = rm.check_symmetries()
+    if n:
+        assert dev < 1e-4*max(ref, 1e-12) + 1e-6
