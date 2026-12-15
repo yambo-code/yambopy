@@ -268,3 +268,58 @@ def test_pp_symmetry_consistency():
     # 1e-3 is the symmetry noise of this 2D database; a wrong time-reversal rule (complex conjugate
     # instead of the reciprocity relation) gives O(1) deviations, 2.4 for this data
     assert dev < 5e-3*ref
+
+
+# ---------------------------------------------------------------------------
+# comparison with the rotation done by lumen_pp (fixsyms + RmAllSymm), data generated with
+# tutorial/em1s_remapping/si_test/run_si_test.sh (QE + Lumen), skipped when not available
+# ---------------------------------------------------------------------------
+LUMEN_RUNS = [
+    ('/home/attacc/SCRATCH/remap_test/uc/si.save', 'em1s_uc_nb100'),     # Td + time reversal
+    ('/home/attacc/SCRATCH/remap_test/ucns/si.save', 'em1s'),            # Oh with fractional translations
+]
+
+
+@pytest.mark.parametrize('base,em1s', LUMEN_RUNS)
+def test_matches_lumen_pp_rotation(base, em1s):
+    from yambopy.em1s.em1s_remap import YamboEm1sRemap
+    if not os.path.isfile(os.path.join(base, 'FixSymm', 'fix', 'ndb.em1s_fragment_64')):
+        pytest.skip("lumen_pp reference data not available")
+    rm = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix', verbose=False)
+    X = rm.remap()
+    assert (rm.status == 0).all()
+    assert np.abs(X - rm.reference()).max() < 1e-4
+    dev, ref, n = rm.check_symmetries()
+    assert n > 0 and dev < 1e-3*ref
+    if rm.uc['nonsym']:
+        # the wrong sign of the translations must fail the check and the comparison
+        bad = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix',
+                             verbose=False, trans_sign=+1.)
+        bad.remap()
+        assert np.abs(bad.X - bad.reference()).max() > 1e-2
+        assert bad.check_symmetries()[0] > 1e-2*ref
+
+
+def test_reinvert_reproduces_block_inversion():
+    """with reinvert=True the result is inv(eps restricted to the supercell block) - 1, with eps known exactly"""
+    uc = make_uc('diamond')
+    rlat = uc['rlat']
+    # model dielectric matrix eps = 1 + 0.3 K (invertible), same symmetry as K; X_uc = eps^-1 - 1 on the UC blocks
+    E = lambda p, pp: np.eye(len(p), len(pp)) * (np.linalg.norm(p[:, None] - pp[None], axis=-1) < 1e-9) + 0.3*model(p, pp, uc['atoms'], rlat)
+    Xuc = np.array([np.linalg.inv(E(q + uc['g'], q + uc['g'])) - np.eye(len(uc['g'])) for q in uc['q']])
+    rlat_sc = rec_lat(SC_MATRICES['diag2'] @ LAT)
+    gl = np.array(list(itertools.product(range(-4, 5), repeat=3)))
+    gsc = gl @ rlat_sc
+    gsc = gsc[np.linalg.norm(gsc, axis=1) < 1.2*np.linalg.norm(rlat[0])]
+    qsc = (np.array([[1, 2, 3], [0, 0, 0], [3, 0, 1]])/6.) @ rlat
+    X, st = remap_static_screening(LAT, uc['sym'], uc['tau'], uc['trev'], uc['q'], uc['g'], Xuc, qsc, gsc, reinvert=True)
+    assert (st == 0).sum() > 50
+    from yambopy.em1s.em1s_remap import _class_keys
+    for iq, q in enumerate(qsc):
+        P = q + gsc
+        keys = _class_keys(P @ np.linalg.inv(rlat.T).T)
+        for k in np.unique(keys):
+            sel = np.nonzero((keys == k) & (st[iq] == 0))[0]
+            if len(sel) == 0: continue
+            expect = np.linalg.inv(E(P[sel], P[sel])) - np.eye(len(sel))
+            assert np.abs(X[iq][np.ix_(sel, sel)] - expect).max() < 1e-10

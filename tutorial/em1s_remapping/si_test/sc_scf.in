@@ -1,0 +1,23 @@
+&control
+  calculation='scf', prefix='si', pseudo_dir='./', outdir='./', verbosity='high'
+/
+&system
+  ibrav=0, celldm(1)=10.183, nat=4, ntyp=1, ecutwfc=12, nbnd=16
+  force_symmorphic=.true.
+/
+&electrons
+  conv_thr=1d-10, diago_full_acc=.true.
+/
+ATOMIC_SPECIES
+ Si 28.086 Si.vbc.UPF
+CELL_PARAMETERS alat
+ -1.0  0.0  1.0
+  0.0  0.5  0.5
+ -0.5  0.5  0.0
+ATOMIC_POSITIONS (alat)
+ Si  0.0   0.0   0.0
+ Si  0.25  0.25  0.25
+ Si -0.5   0.0   0.5
+ Si -0.25  0.25  0.75
+K_POINTS automatic
+ 2 4 4 0 0 0

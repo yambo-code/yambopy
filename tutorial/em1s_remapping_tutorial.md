@@ -144,10 +144,11 @@ elements cannot be remapped the report lists, per q-point, the first `g` that fa
 
 - `status` (array `rm.status[iq, ig]`): `0` remapped, `1` the class `Q` is not in the unit-cell q-grid,
   `2` `q+g-Q` is outside the unit-cell G-list.
-- `check_symmetries()` compares the screening obtained from *different* symmetry operations (and IBZ points)
-  that generate the same `Q`. The deviation must be at the level of the database noise (single precision, ~1e-7);
-  a large value means that the `ns.db1` does not match the `ndb.em1s` (e.g. symmetries changed after the
-  calculation) or, for non-symmorphic crystals, a wrong convention of the fractional translations.
+- `check_symmetries()` compares the dielectric matrix obtained from *different* symmetry operations (and IBZ points)
+  that generate the same `Q` (the Gamma class is skipped: head and wings there depend on the direction of the
+  `q->0` field). The deviation must be at the level of the database noise (~1e-5 relative); a large value means
+  that the `ns.db1` does not match the `ndb.em1s` (e.g. symmetries changed after the calculation) or, for
+  non-symmorphic crystals, a wrong convention of the fractional translations.
 - If you have a reference supercell calculation, `rm.compare()` returns `max|X_remapped - X_reference|`
   over the remapped elements, and `plot_remapped_em1s.py` plots `eps_00(|q|)` of unit cell, remapped and reference.
 
@@ -155,27 +156,60 @@ elements cannot be remapped the report lists, per q-point, the first `g` that fa
 
 The fractional translations are read from the variable `TRANSLATIONS` of `ns.db1` (cartesian, bohr). Yambo/Lumen
 store them for the operation `r -> R r - t`; the sign is detected automatically from the atomic positions of the
-database. The phase factor `exp[-i (Rp-Rp').tau]` assumes the standard definition
-`eps^-1(r,r') = sum exp[i(q+G)r] eps^-1_{GG'}(q) exp[-i(q+G')r']`. If your data are non-symmorphic, run
-`rm.check_symmetries()`: it tests the convention directly on your data (in the model test below a wrong translation is detected).
+database (it can be forced with `trans_sign=+1/-1`). The phase factor `exp[-i (Rp-Rp').tau]` was validated on
+bulk silicon with its 24 non-symmorphic operations against the rotation done by `lumen_pp` (agreement 2e-8, while the
+opposite sign gives 0.1). `rm.check_symmetries()` tests the convention directly on your data: with the right sign
+the deviation is ~1e-5, with a wrong one it is O(1).
 For crystals with a fractional translation of exactly half a lattice vector the sign is irrelevant.
-You can always avoid the issue by removing the non-symmorphic operations from the SAVE (option `RmNoSymmo` of the symmetry-fixing `ypp -y`)
-before the unit-cell calculation.
 
-## Validation (no Yambo data needed)
+### Which quantity is copied: `reinvert`
 
-`model_check.py` tabulates an analytic kernel with the symmetry of zincblende (with time reversal) and of diamond
-(non-symmorphic, with and without time reversal doubling) in the IBZ of a unit cell, remaps it to supercells
-with `M = diag(2,1,1)`, a skew matrix and `diag(1,1,3)` at q-points that include Gamma and generic points of the
-BZ, and compares with the kernel evaluated directly in the supercell: the error is at machine precision (1e-16),
-and it is large if the fractional translations are dropped. The tests also check that remapping a unit cell onto
-itself reproduces the original `ndb.em1s` (Si example of the Lumen test suite) and that an ndb.em1s written by
-`rm.write` is read back identically by `YamboStaticScreeningDB`, and that the symmetry operations
-read from a real `ns.db1` are consistent with a real IBZ `ndb.em1s`.
+`ndb.em1s` stores `eps^-1 - 1` computed by inverting `eps` in the block of RL vectors `NGsBlkXs`. The dielectric
+matrix `eps` itself does not depend on the block, but `eps^-1` does (local-field convergence), and the block of the
+unit cell (sphere around G=0 of every q) is not the block that the supercell calculation would use for the same `q+g`.
+
+- `reinvert=False` (default): the blocks of `eps^-1` of the unit cell are copied. The local fields are those of
+  the unit-cell block, normally better converged than the supercell block: this is what you want for production.
+- `reinvert=True`: `eps=(1+X)^-1` is remapped and inverted again in the supercell block, i.e. exactly what yambo
+  would compute in the supercell for that block of RL vectors. Use it to compare with a reference supercell
+  calculation (it removes the 1e-2 block-size difference, see below).
+
+## Validation
+
+**Model (no Yambo data needed).** `model_check.py` tabulates an analytic kernel with the symmetry of zincblende (with
+time reversal) and of diamond (non-symmorphic, with and without time reversal doubling) in the IBZ of a unit cell,
+remaps it to supercells (`M = diag(2,1,1)`, a skew matrix, `diag(1,1,3)`) at q-points that include Gamma and
+generic points, and compares with the kernel evaluated directly in the supercell: error 1e-16, and large if the
+fractional translations are dropped. The model kernel is reciprocal but not hermitian, as the real data.
+
+**Real data, Quantum ESPRESSO + Lumen (`si_test/run_si_test.sh`, ~15 s).** Bulk Si, unit cell 4x4x4 Gamma-centred
+(24 symmetries + time reversal, 8 IBZ q-points) and supercell `M=diag(2,1,1)` with the equivalent 2x4x4 k-grid
+(4 atoms, 6 symmetries + time reversal, 8 q-points). Results (`compare_si_test.py`):
+
+| comparison | result |
+|---|---|
+| remapping UC -> UC without symmetries (64 q-points) vs `lumen_pp.x -y` with `RmAllSymm` (independent Fortran rotation of `ndb.em1s`) | max difference 2e-5 (single precision), with and without fractional translations (non-symmorphic Si: 2e-8; wrong sign of the translations: 0.1) |
+| same, time reversal | the stored matrix is complex-symmetric, `X(Rp,Rp') = X(p',p)`; the complex-conjugate rule gives an O(1) error (checked also on a 2D hBN `ndb.pp` with a box cutoff) |
+| UC -> SC vs direct SC calculation, Gamma, `reinvert=True` | 6e-5 |
+| UC -> SC vs direct SC calculation, other q, `reinvert=True` | ~5e-3 |
+| same, `reinvert=False` | ~1e-2 (local-field block of the unit cell vs the 3 Ry block of the supercell) |
+
+The residual 5e-3 at q != Gamma is of the size of the truncation of the sum over bands: the unit-cell screening itself changes by
+4.7e-3 when `BndsRnXs` goes from 100 to 130 bands (and 2.8e-3 from 130 to 160). Yambo includes in the supercell the
+lowest `2N` bands of the two folded k-points, which is not the same set as the lowest `N` bands at each of the two
+unit-cell k-points. This is not an error of the remapping, but it means that a supercell calculation with a finite number of
+bands cannot be reproduced to better than the band-convergence of X; for converged calculations the two agree.
+(Note: not proven independently, the agreement should improve with the number of bands, which converge slowly.)
+
+The pytest suite (`pytest yambopy/tests/test_em1s_remap.py`) contains all the model tests plus, when the data are
+available on the machine, the identity remapping of the Si/hBN databases, the round trip through
+`write()` + `YamboStaticScreeningDB`, and the comparison with `lumen_pp`.
 
 ## Limitations / to do
 
 - The values in the template supercell `ndb.em1s` are replaced entirely; the remapped screening is the one of the
   pristine crystal. Local-field effects of the defect itself are not included.
+- At Gamma the head/wings of the screening are those of the field direction (`LongDrXs`) used in the unit-cell
+  calculation: use the same direction in the supercell run (the symmetry-rotated Gamma class is not used).
 - Dense `(ng, ng)` matrices are built per q-point in memory: for supercells with thousands of G-vectors use the
   smallest `NGsBlkXs` that you really need.

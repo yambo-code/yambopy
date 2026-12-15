@@ -221,9 +221,15 @@ class ScreeningRemapper:
                frequencies are stored (e.g. the two frequencies of the plasmon-pole ndb.pp:
                omega=0 and omega=i*ppaE). Every frequency is an operator with the same
                symmetry, so the same transformation applies to all of them.
+      reinvert if True the operator that is rotated/remapped is the dielectric matrix
+               eps = (1+X)^-1 instead of X = eps^-1 - 1, and X is recomputed by inverting the
+               remapped eps on the block of g-vectors that is available in each Q-class.
+               This reproduces exactly what yambo computes in the supercell for the same block
+               of RL vectors (the local-field inversion is done in the supercell block), while
+               the default copies the (better converged) blocks of eps^-1 of the unit cell.
     """
 
-    def __init__(self, lat, sym, tau, trev, q_ibz, g_uc, X_ibz, tol=1e-4):
+    def __init__(self, lat, sym, tau, trev, q_ibz, g_uc, X_ibz, tol=1e-4, reinvert=False):
         self.lat   = np.array(lat, dtype=float)
         self.rlat  = rec_lat(self.lat)
         self.sym   = np.array(sym, dtype=float)
@@ -237,6 +243,10 @@ class ScreeningRemapper:
         self.X_ibz = X_ibz[None] if self._single else X_ibz       # (nw,nq,ng,ng)
         self.nw    = self.X_ibz.shape[0]
         self.tol   = tol
+        self.reinvert = reinvert
+        if reinvert:
+            eye = np.eye(self.X_ibz.shape[-1])
+            self.X_ibz = np.linalg.inv(eye + self.X_ibz.astype(np.complex128)).astype(self.X_ibz.dtype)
         self._rt_inv = np.linalg.inv(self.rlat.T)        # cartesian -> reduced
 
         self.g_red = np.rint(self.to_red(self.g_uc)).astype(np.int64)
@@ -285,7 +295,7 @@ class ScreeningRemapper:
         out, ok = self._block(iq, isym, P)
         return (out[0] if self._single else out), ok
 
-    def _block(self, iq, isym, P):
+    def _block(self, iq, isym, P, invert=True):
         Pt = P @ self.symm1[isym].T                       # M^-1 p
         gred = self.to_red(Pt - self.q_ibz[iq])
         gint = np.rint(gred).astype(np.int64)
@@ -302,6 +312,8 @@ class ScreeningRemapper:
             if np.abs(self.tau[isym]).max() > 0:
                 f = np.exp(-2j*np.pi*(P[sel] @ self.tau[isym]))
                 sub = sub*f[None, :, None]*np.conj(f)[None, None, :]
+            if self.reinvert and invert:
+                sub = np.linalg.inv(sub.astype(np.complex128)) - np.eye(len(sel))
             out[:, sel[:, None], sel[None, :]] = sub
         return out, ok
 
@@ -340,6 +352,14 @@ class ScreeningRemapper:
         screening obtained from the different operations. A large deviation signals
         a wrong symmetry (e.g. a wrong convention of the fractional translations).
 
+        The Gamma class is skipped: there the head/wings of the stored screening depend on the
+        direction of the q->0 field (LongDrXs), which the symmetry operations rotate.
+        The operator that is compared is the stored one (eps^-1-1) or, with reinvert=True, the dielectric
+        matrix eps=(1+X)^-1. The latter is independent of the block of RL vectors and should agree
+        at the level of the numerical noise; for eps^-1 a deviation of ~1e-3 is intrinsic, because the
+        finite block of RL vectors is not invariant under the operations that map q to q+G0 and the
+        local-field inversion depends on the block.
+
         Returns (max_abs_deviation, max_abs_X, number_of_comparisons)
         """
         rng = np.random.default_rng(0) if rng is None else rng
@@ -350,10 +370,11 @@ class ScreeningRemapper:
             pairs = self.table[k]
             i0, s0 = pairs[0]
             Q = self.to_car(self._key_to_red(k))
+            if np.linalg.norm(Q) < 1e-6: continue
             P = Q[None, :] + self.g_uc
-            b0, ok0 = self._block(i0, s0, P)
+            b0, ok0 = self._block(i0, s0, P, invert=False)
             for (i1, s1) in pairs[1:]:
-                b1, ok1 = self._block(i1, s1, P)
+                b1, ok1 = self._block(i1, s1, P, invert=False)
                 both = ok0 & ok1
                 if both.sum() == 0: continue
                 sel = np.nonzero(both)[0]
@@ -367,14 +388,14 @@ class ScreeningRemapper:
         return np.array([i0, i1, i2], dtype=float)/_KEY_BASE
 
 
-def remap_static_screening(lat_uc, sym, tau, trev, q_ibz, g_uc, X_ibz, q_sc, g_sc, tol=1e-4):
+def remap_static_screening(lat_uc, sym, tau, trev, q_ibz, g_uc, X_ibz, q_sc, g_sc, tol=1e-4, reinvert=False):
     """
     Functional interface of ScreeningRemapper.
 
     Returns X_sc (nq_sc,ng_sc,ng_sc) -- (nw,nq_sc,ng_sc,ng_sc) if X_ibz has a frequency
     axis -- and status (nq_sc,ng_sc), see ScreeningRemapper.remap_q
     """
-    rm = ScreeningRemapper(lat_uc, sym, tau, trev, q_ibz, g_uc, X_ibz, tol=tol)
+    rm = ScreeningRemapper(lat_uc, sym, tau, trev, q_ibz, g_uc, X_ibz, tol=tol, reinvert=reinvert)
     q_sc = np.asarray(q_sc, dtype=float)
     ng = len(g_sc)
     X = np.zeros((rm.nw, len(q_sc), ng, ng), dtype=rm.X_ibz.dtype)
@@ -451,6 +472,10 @@ class YamboEm1sRemap:
     - allow_cutoff     : accept databases computed with a Coulomb cutoff. This is correct ONLY if the
                          cutoff geometry is identical in the two cells (e.g. 2D box/slab cutoff with the same
                          non-periodic axis and the same length), so that sqrt(v)(q+g) is the same function.
+    - reinvert         : False (default): copy the blocks of eps^-1 (the local fields are those of the unit-cell
+                         block, usually better converged). True: remap eps=(1+X)^-1 and invert it again in the
+                         supercell block, i.e. exactly what yambo would compute in the supercell for the same RL
+                         block (use it to compare with a reference supercell calculation).
     - verbose
 
     :: Output (attributes)
@@ -460,7 +485,7 @@ class YamboEm1sRemap:
     """
 
     def __init__(self, uc_save, uc_em1s, sc_save, sc_em1s, uc_db1='ns.db1', sc_db1='ns.db1',
-                 em1s_name=None, allow_nonsymmorphic=True, allow_cutoff=False, trans_sign=None, verbose=True):
+                 em1s_name=None, allow_nonsymmorphic=True, allow_cutoff=False, reinvert=False, trans_sign=None, verbose=True):
         self.verbose = verbose
         self.uc_save, self.uc_em1s = uc_save, uc_em1s
         self.sc_save, self.sc_em1s = sc_save, sc_em1s
@@ -513,7 +538,7 @@ class YamboEm1sRemap:
                   (len(self.sc_q), len(self.sc_g), self.nrep))
 
         self.remapper = ScreeningRemapper(self.uc['lat'], self.uc['sym'], self.uc['tau'], self.uc['trev'],
-                                          self.uc_q, self.uc_g, self.uc_X)
+                                          self.uc_q, self.uc_g, self.uc_X, reinvert=reinvert)
         if self.verbose:
             print("[remap] the IBZ rotates to %d distinct Q-classes of the full unit-cell BZ" % self.remapper.nclass)
         self.X = None
@@ -521,8 +546,15 @@ class YamboEm1sRemap:
 
     # ------------------------------------------------------------------
     def check_symmetries(self):
-        """Verify that the symmetry operations (and fractional translations) are consistent with the data"""
-        dev, ref, n = self.remapper.check_symmetries()
+        """
+        Verify that the symmetry operations (and fractional translations) are consistent with the data.
+        The check is done on the dielectric matrix eps=(1+X)^-1, that does not depend on the RL block.
+        """
+        rm = self.remapper
+        if not rm.reinvert:
+            rm = ScreeningRemapper(self.uc['lat'], self.uc['sym'], self.uc['tau'], self.uc['trev'],
+                                   self.uc_q, self.uc_g, self.uc_X, reinvert=True)
+        dev, ref, n = rm.check_symmetries()
         if self.verbose:
             print("[remap] symmetry check: %d comparisons, max deviation %.3e (max |X| = %.3e)" % (n, dev, ref))
         return dev, ref, n
@@ -633,9 +665,10 @@ def main(argv=None):
     ap.add_argument('-o', '--output', required=True, help="output folder for the remapped em1s")
     ap.add_argument('--name', default=None, help="ndb.em1s or ndb.pp (default: automatic)")
     ap.add_argument('--allow-cutoff', action='store_true', help="accept a Coulomb cutoff (only if identical in both cells)")
+    ap.add_argument('--reinvert', action='store_true', help="remap eps and invert again in the supercell RL block")
     ap.add_argument('--check', action='store_true', help="check the consistency of the unit-cell symmetries")
     a = ap.parse_args(argv)
-    rm = YamboEm1sRemap(a.uc_save, a.uc_em1s, a.sc_save, a.sc_em1s, em1s_name=a.name, allow_cutoff=a.allow_cutoff)
+    rm = YamboEm1sRemap(a.uc_save, a.uc_em1s, a.sc_save, a.sc_em1s, em1s_name=a.name, allow_cutoff=a.allow_cutoff, reinvert=a.reinvert)
     if a.check: rm.check_symmetries()
     rm.remap()
     rm.write(a.output)
