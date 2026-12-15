@@ -41,7 +41,10 @@ The unit-cell screening is usually computed in the IBZ.  The symmetry operations
 used to rotate the IBZ screening to any Q of the full BZ *on the fly*:
 
     X(Rp,Rp') = exp[-i (Rp-Rp').tau] X(p,p')            (spatial op)
-    X(Rp,Rp') = exp[-i (Rp-Rp').tau] X(p,p')^*          (R includes time reversal)
+    X(Rp,Rp') = exp[-i (Rp-Rp').tau] X(p',p)            (R includes time reversal: reciprocity)
+
+(the matrix stored by yambo is complex-symmetric under time reversal, NOT hermitian: this was checked on
+real databases, the complex conjugate relation is wrong; same relation used by lumen_pp fixsyms)
 
 The supercell database is never rotated: X is built directly for the q-points
 listed in the supercell ndb.em1s (IBZ or full BZ, no matter).
@@ -50,8 +53,11 @@ Conventions
 -----------
 * momenta in the yambopy "cartesian" units (iku/alat, i.e. 1/bohr without 2*pi)
 * the quantity stored in ndb.em1s is sqrt(v) chi sqrt(v); since q+g = Q+G the
-  Coulomb factors coincide, so the same remapping applies. Coulomb cutoffs are
-  not supported (the cutoff box of the supercell differs from the unit cell one).
+  Coulomb factors coincide, so the same remapping applies.
+* plasmon-pole databases (ndb.pp) store the screening at two frequencies (omega=0 and
+  omega=i*ppaE); both are remapped in the same way (the pole parameters are computed by
+  yambo from them when the database is read).
+* Coulomb cutoffs: only if the cutoff geometry is identical in the two cells (allow_cutoff=True).
 """
 import os
 import shutil
@@ -211,7 +217,10 @@ class ScreeningRemapper:
       trev     (ns,)    bool, operations including time reversal
       q_ibz    (nq,3)   unit-cell IBZ q-points
       g_uc     (ng,3)   unit-cell G-vectors of the screening
-      X_ibz    (nq,ng,ng) unit-cell screening in the IBZ
+      X_ibz    (nq,ng,ng) unit-cell screening in the IBZ, or (nw,nq,ng,ng) when more
+               frequencies are stored (e.g. the two frequencies of the plasmon-pole ndb.pp:
+               omega=0 and omega=i*ppaE). Every frequency is an operator with the same
+               symmetry, so the same transformation applies to all of them.
     """
 
     def __init__(self, lat, sym, tau, trev, q_ibz, g_uc, X_ibz, tol=1e-4):
@@ -223,7 +232,10 @@ class ScreeningRemapper:
         self.trev  = np.array(trev, dtype=bool)
         self.q_ibz = np.array(q_ibz, dtype=float)
         self.g_uc  = np.array(g_uc, dtype=float)
-        self.X_ibz = X_ibz
+        X_ibz = np.asarray(X_ibz)
+        self._single = (X_ibz.ndim == 3)
+        self.X_ibz = X_ibz[None] if self._single else X_ibz       # (nw,nq,ng,ng)
+        self.nw    = self.X_ibz.shape[0]
         self.tol   = tol
         self._rt_inv = np.linalg.inv(self.rlat.T)        # cartesian -> reduced
 
@@ -266,9 +278,14 @@ class ScreeningRemapper:
         Unit-cell screening between the absolute momenta P (n,3) that belong to the class of
         the (iq,isym) pair (all P are equal to Q+G, with Q = R q_iq modulo G).
 
-        Returns the (n,n) matrix and the boolean mask (n) of the P that are available
-        in the unit-cell G-list. Entries of the matrix of unavailable momenta are zero.
+        Returns the matrix (n,n) -- (nw,n,n) if X_ibz has a frequency axis -- and the
+        boolean mask (n) of the P that are available in the unit-cell G-list.
+        Entries of the matrix of unavailable momenta are zero.
         """
+        out, ok = self._block(iq, isym, P)
+        return (out[0] if self._single else out), ok
+
+    def _block(self, iq, isym, P):
         Pt = P @ self.symm1[isym].T                       # M^-1 p
         gred = self.to_red(Pt - self.q_ibz[iq])
         gint = np.rint(gred).astype(np.int64)
@@ -277,15 +294,15 @@ class ScreeningRemapper:
         if good.any(): idx[good] = self._glook.find(gint[good])
         ok = idx >= 0
         n = len(P)
-        out = np.zeros((n, n), dtype=self.X_ibz.dtype)
+        out = np.zeros((self.nw, n, n), dtype=self.X_ibz.dtype)
         if ok.any():
             sel = np.nonzero(ok)[0]
-            sub = self.X_ibz[iq][np.ix_(idx[sel], idx[sel])]
-            if self.trev[isym]: sub = np.conj(sub)
+            sub = self.X_ibz[:, iq][:, idx[sel][:, None], idx[sel][None, :]]
+            if self.trev[isym]: sub = np.swapaxes(sub, -1, -2)       # reciprocity K(p,p') = K(-p',-p)
             if np.abs(self.tau[isym]).max() > 0:
                 f = np.exp(-2j*np.pi*(P[sel] @ self.tau[isym]))
-                sub = sub*f[:, None]*np.conj(f)[None, :]
-            out[np.ix_(sel, sel)] = sub
+                sub = sub*f[None, :, None]*np.conj(f)[None, None, :]
+            out[:, sel[:, None], sel[None, :]] = sub
         return out, ok
 
     # -- full remapping for one supercell q
@@ -294,7 +311,7 @@ class ScreeningRemapper:
         Screening X_{g,g'}(q) of the supercell for the momentum q and the list g_sc.
 
         Returns
-          X       (ng,ng) remapped screening
+          X       (ng,ng) remapped screening ((nw,ng,ng) if X_ibz has a frequency axis)
           status  (ng,) int: 0 = remapped, 1 = class Q missing in the unit-cell q-grid,
                              2 = q+g-Q outside the unit-cell G-list (cutoff)
         """
@@ -306,15 +323,15 @@ class ScreeningRemapper:
         pos[pos >= len(self._tkeys)] = len(self._tkeys) - 1
         found = self._tkeys[pos] == keys
 
-        X = np.zeros((ng, ng), dtype=self.X_ibz.dtype)
+        X = np.zeros((self.nw, ng, ng), dtype=self.X_ibz.dtype)
         status = np.ones(ng, dtype=np.int8)
         for k in np.unique(pos[found]):
             sel = np.nonzero(found & (pos == k))[0]
             iq, isym = self._tfirst[k]
-            blk, ok = self.block(iq, isym, P[sel])
-            X[np.ix_(sel, sel)] = blk
+            blk, ok = self._block(iq, isym, P[sel])
+            X[:, sel[:, None], sel[None, :]] = blk
             status[sel] = np.where(ok, 0, 2)
-        return X, status
+        return (X[0] if self._single else X), status
 
     # -- consistency check of the symmetry operations
     def check_symmetries(self, nmax=200, rng=None):
@@ -334,13 +351,14 @@ class ScreeningRemapper:
             i0, s0 = pairs[0]
             Q = self.to_car(self._key_to_red(k))
             P = Q[None, :] + self.g_uc
-            b0, ok0 = self.block(i0, s0, P)
+            b0, ok0 = self._block(i0, s0, P)
             for (i1, s1) in pairs[1:]:
-                b1, ok1 = self.block(i1, s1, P)
+                b1, ok1 = self._block(i1, s1, P)
                 both = ok0 & ok1
                 if both.sum() == 0: continue
-                d = np.abs(b0[np.ix_(both, both)] - b1[np.ix_(both, both)]).max()
-                dev = max(dev, d); ref = max(ref, np.abs(b0[np.ix_(both, both)]).max()); ncmp += 1
+                sel = np.nonzero(both)[0]
+                d = np.abs(b0[:, sel[:, None], sel[None, :]] - b1[:, sel[:, None], sel[None, :]]).max()
+                dev = max(dev, d); ref = max(ref, np.abs(b0[:, sel[:, None], sel[None, :]]).max()); ncmp += 1
         return dev, ref, ncmp
 
     @staticmethod
@@ -353,37 +371,63 @@ def remap_static_screening(lat_uc, sym, tau, trev, q_ibz, g_uc, X_ibz, q_sc, g_s
     """
     Functional interface of ScreeningRemapper.
 
-    Returns X_sc (nq_sc,ng_sc,ng_sc) and status (nq_sc,ng_sc), see ScreeningRemapper.remap_q
+    Returns X_sc (nq_sc,ng_sc,ng_sc) -- (nw,nq_sc,ng_sc,ng_sc) if X_ibz has a frequency
+    axis -- and status (nq_sc,ng_sc), see ScreeningRemapper.remap_q
     """
     rm = ScreeningRemapper(lat_uc, sym, tau, trev, q_ibz, g_uc, X_ibz, tol=tol)
     q_sc = np.asarray(q_sc, dtype=float)
-    X = np.zeros((len(q_sc), len(g_sc), len(g_sc)), dtype=X_ibz.dtype)
-    status = np.zeros((len(q_sc), len(g_sc)), dtype=np.int8)
+    ng = len(g_sc)
+    X = np.zeros((rm.nw, len(q_sc), ng, ng), dtype=rm.X_ibz.dtype)
+    status = np.zeros((len(q_sc), ng), dtype=np.int8)
     for iq, q in enumerate(q_sc):
-        X[iq], status[iq] = rm.remap_q(q, g_sc)
-    return X, status
+        xq, status[iq] = rm.remap_q(q, g_sc)
+        X[:, iq] = xq[None] if rm._single else xq
+    return (X[0] if rm._single else X), status
 
 
 # ---------------------------------------------------------------------------
 # Yambo-database level interface
 # ---------------------------------------------------------------------------
-def _read_em1s_header(path, alat, filename='ndb.em1s'):
-    """Read q-points, G-vectors and cutoff of an ndb.em1s without reading the fragments"""
+def _find_name(path, name=None):
+    """ndb.em1s (static screening) or, if absent, ndb.pp (plasmon-pole screening)"""
+    names = [name] if name else ['ndb.em1s', 'ndb.pp']
+    for n in names:
+        if os.path.isfile(os.path.join(path, n)): return n
+    raise FileNotFoundError("None of %s found in %s" % (names, path))
+
+
+def _read_header(path, alat, filename):
+    """Read q-points, G-vectors and cutoff of an ndb.em1s/ndb.pp without reading the fragments"""
     fname = os.path.join(path, filename)
-    if not os.path.isfile(fname): raise FileNotFoundError("File %s not found." % fname)
     with Dataset(fname) as db:
         gvec = np.array(db.variables['X_RL_vecs'][:]).T / alat
         qpt  = np.array(db.variables['HEAD_QPT'][:]).T / alat
         try:
-            cutoff = str(np.array(db.variables['CUTOFF'][:]).tobytes().decode('utf-8', 'ignore')).replace('\x00', '').strip()
+            cutoff = np.array(db.variables['CUTOFF'][:]).tobytes().decode('utf-8', 'ignore').replace('\x00', '').strip()
         except Exception:
             cutoff = 'none'
     return qpt, gvec, cutoff
 
 
+def _read_fragment(path, filename, iq):
+    """
+    Read the fragment of the iq-th q-point (1-based).
+    Returns the matrices (nw,ng,ng) in the convention of YamboStaticScreeningDB (X[G,G']) and
+    the frequencies stored in the fragment (FREQ_sec_iq)
+    """
+    fname = os.path.join(path, "%s_fragment_%d" % (filename, iq))
+    if not os.path.isfile(fname): raise FileNotFoundError("Fragment %s not found." % fname)
+    with Dataset(fname) as db:
+        A = np.array(db.variables['X_Q_%d' % iq][:])                 # (nw, G', G, 2)
+        freq = np.array(db.variables['FREQ_sec_iq%d' % iq][:]) if 'FREQ_sec_iq%d' % iq in db.variables else None
+    X = (A[..., 0] + 1j*A[..., 1])
+    return np.transpose(X, (0, 2, 1)), freq
+
+
 class YamboEm1sRemap:
     """
-    Remap the static screening ndb.em1s of a unit cell onto a supercell.
+    Remap the static screening ndb.em1s (or the plasmon-pole screening ndb.pp) of a unit cell
+    onto a supercell.
 
     >> rm = YamboEm1sRemap(uc_save='uc/SAVE', uc_em1s='uc/em1s',
                            sc_save='sc/SAVE', sc_em1s='sc/em1s')
@@ -391,48 +435,67 @@ class YamboEm1sRemap:
     >> rm.write('sc/em1s_remapped')
 
     :: Input
-    - uc_save, uc_em1s : folders with ns.db1 and ndb.em1s* of the unit cell (em1s in the IBZ or BZ).
-                         The ns.db1 must be the one used to compute the em1s (same symmetries!).
+    - uc_save, uc_em1s : folders with ns.db1 and ndb.em1s* (or ndb.pp*) of the unit cell (IBZ or BZ).
+                         The ns.db1 must be the one used to compute the screening (same symmetries!).
     - sc_save, sc_em1s : folders with ns.db1 and ndb.em1s (+ fragments) of a supercell calculation.
-                         The *values* of the supercell em1s are not used: only its q-points, G-vectors
+                         The *values* of the supercell database are not used: only its q-points, G-vectors
                          and the database layout (it is the template of the output database).
-                         Run a cheap supercell em1s calculation (e.g. 1 band) with the same
-                         NGsBlkXs and q-grid you are going to use in the supercell BSE/GW run.
+                         Run a cheap supercell calculation with the same NGsBlkXs and q-grid you are going
+                         to use in the supercell BSE/GW run.
+    - em1s_name        : 'ndb.em1s' or 'ndb.pp'. Default: ndb.em1s if present, otherwise ndb.pp.
+                         For ndb.pp both the stored frequencies (omega=0 and omega=i*ppaE) are remapped:
+                         they are matrix elements of the same operator and rotate in the same way. The
+                         plasmon-pole parameters are then computed by yambo from them as usual.
+                         The unit-cell and supercell databases must use the same frequencies (same PPAPntXp).
     - allow_nonsymmorphic : use the fractional translations of the unit-cell symmetries
+    - allow_cutoff     : accept databases computed with a Coulomb cutoff. This is correct ONLY if the
+                         cutoff geometry is identical in the two cells (e.g. 2D box/slab cutoff with the same
+                         non-periodic axis and the same length), so that sqrt(v)(q+g) is the same function.
     - verbose
 
     :: Output (attributes)
-    - X      (nq_sc, ng_sc, ng_sc) remapped screening, in the supercell q/G ordering
+    - X      (nq_sc, ng_sc, ng_sc) [(nw, nq_sc, ng_sc, ng_sc) for ndb.pp] remapped screening
     - status (nq_sc, ng_sc): 0 remapped, 1 Q missing in the unit-cell grid, 2 G outside unit-cell cutoff
     - ng_ok  number of leading supercell G-vectors that are exactly remapped for all q
     """
 
     def __init__(self, uc_save, uc_em1s, sc_save, sc_em1s, uc_db1='ns.db1', sc_db1='ns.db1',
-                 em1s_name='ndb.em1s', allow_nonsymmorphic=True, trans_sign=None, verbose=True):
+                 em1s_name=None, allow_nonsymmorphic=True, allow_cutoff=False, trans_sign=None, verbose=True):
         self.verbose = verbose
         self.uc_save, self.uc_em1s = uc_save, uc_em1s
         self.sc_save, self.sc_em1s = sc_save, sc_em1s
-        self.em1s_name = em1s_name
+        self.name = _find_name(uc_em1s, em1s_name)
+        if not os.path.isfile(os.path.join(sc_em1s, self.name)):
+            raise FileNotFoundError("The supercell template folder %s must contain %s (same kind of database as the unit cell)."
+                                    % (sc_em1s, self.name))
+        self.em1s_name = self.name          # kept for backward compatibility
 
         # ---- unit cell
         self.uc = read_cell(uc_save, uc_db1, trans_sign=trans_sign, verbose=verbose)
         if self.uc['nonsym'] and not allow_nonsymmorphic:
             raise NotImplementedError("The unit cell has fractional translations; use allow_nonsymmorphic=True.")
-        from yambopy.dbs.em1sdb import YamboStaticScreeningDB
-        ydb = YamboStaticScreeningDB(save=uc_save, em1s=uc_em1s, filename=em1s_name, db1=uc_db1)
-        if ydb.cutoff != 'none':
-            raise NotImplementedError("[ERROR] The remapping of a screening with Coulomb cutoff '%s' is not supported." % ydb.cutoff)
-        if not hasattr(ydb, 'X'): raise FileNotFoundError("Fragments of the unit-cell %s not found." % em1s_name)
-        self.uc_q   = ydb.car_qpoints
-        self.uc_g   = ydb.gvectors
-        self.uc_X   = ydb.X
-        self.uc_alat = ydb.alat
+        self.uc_q, self.uc_g, cutoff = _read_header(uc_em1s, self.uc['alat'], self.name)
+        if cutoff != 'none' and not allow_cutoff:
+            raise NotImplementedError("[ERROR] The unit-cell %s was computed with the Coulomb cutoff '%s'. It can be remapped only if "
+                                      "the supercell uses the identical cutoff geometry: use allow_cutoff=True." % (self.name, cutoff))
+        nq_uc = len(self.uc_q)
+        frag = [_read_fragment(uc_em1s, self.name, iq+1) for iq in range(nq_uc)]
+        self.uc_freq = frag[0][1]
+        X = np.array([f[0] for f in frag])                            # (nq,nw,ng,ng)
+        self.nw = X.shape[1]
+        self.uc_X = X[:, 0] if self.nw == 1 else np.transpose(X, (1, 0, 2, 3))   # (nq,ng,ng) or (nw,nq,ng,ng)
+        self.uc_alat = self.uc['alat']
 
         # ---- supercell
         self.sc = read_cell(sc_save, sc_db1, verbose=False)
-        self.sc_q, self.sc_g, sc_cut = _read_em1s_header(sc_em1s, self.sc['alat'], em1s_name)
-        if sc_cut != 'none':
-            raise NotImplementedError("[ERROR] Supercell em1s with Coulomb cutoff '%s' is not supported." % sc_cut)
+        self.sc_q, self.sc_g, sc_cut = _read_header(sc_em1s, self.sc['alat'], self.name)
+        if sc_cut != cutoff:
+            raise ValueError("Different Coulomb cutoffs in unit cell ('%s') and supercell template ('%s')." % (cutoff, sc_cut))
+        if self.nw > 1:
+            _, sc_freq = _read_fragment(sc_em1s, self.name, 1)
+            if (sc_freq is not None and self.uc_freq is not None and
+                    (sc_freq.shape != self.uc_freq.shape or not np.allclose(sc_freq, self.uc_freq, rtol=1e-3, atol=1e-6))):
+                raise ValueError("Different frequencies in unit cell and supercell databases:\n%s\n%s" % (self.uc_freq, sc_freq))
 
         # ---- supercell matrix
         M = self.sc['lat'] @ np.linalg.inv(self.uc['lat'])
@@ -442,9 +505,10 @@ class YamboEm1sRemap:
         self.M = np.rint(M).astype(int)
         self.nrep = abs(int(round(np.linalg.det(self.M))))
         if self.verbose:
+            print("[remap] database: %s (%d frequenc%s)" % (self.name, self.nw, 'y' if self.nw == 1 else 'ies'))
             print("[remap] supercell matrix (rows = SC vectors in UC basis):\n%s" % self.M)
             print("[remap] unit cell: %d IBZ q-points, %d G-vectors, %d symmetries" %
-                  (len(self.uc_q), len(self.uc_g), len(self.uc['sym'])))
+                  (nq_uc, len(self.uc_g), len(self.uc['sym'])))
             print("[remap] supercell: %d q-points, %d G-vectors (%d unit cells)" %
                   (len(self.sc_q), len(self.sc_g), self.nrep))
 
@@ -463,13 +527,16 @@ class YamboEm1sRemap:
             print("[remap] symmetry check: %d comparisons, max deviation %.3e (max |X| = %.3e)" % (n, dev, ref))
         return dev, ref, n
 
-    def remap(self, ):
+    def remap(self):
         """Compute the remapped screening for all the supercell q-points"""
         nq, ng = len(self.sc_q), len(self.sc_g)
-        self.X = np.zeros((nq, ng, ng), dtype=self.uc_X.dtype)
+        shape = (nq, ng, ng) if self.nw == 1 else (self.nw, nq, ng, ng)
+        self.X = np.zeros(shape, dtype=self.uc_X.dtype)
         self.status = np.zeros((nq, ng), dtype=np.int8)
         for iq, q in enumerate(self.sc_q):
-            self.X[iq], self.status[iq] = self.remapper.remap_q(q, self.sc_g)
+            xq, self.status[iq] = self.remapper.remap_q(q, self.sc_g)
+            if self.nw == 1: self.X[iq] = xq
+            else:            self.X[:, iq] = xq
         # leading block of G-vectors remapped for every q (G-vectors are sorted by shell)
         bad = (self.status != 0).any(axis=0)
         self.ng_ok = int(np.argmax(bad)) if bad.any() else ng
@@ -491,35 +558,43 @@ class YamboEm1sRemap:
                                  (iq+1, first, np.linalg.norm(self.sc_g[first])))
         print("        => the first %d G-vectors of the supercell are exactly remapped for all q" % self.ng_ok)
         if self.ng_ok < ng:
-            print("           Use NGsBlkXs <= %d RL in the supercell calculation or enlarge the unit-cell NGsBlkXs." % self.ng_ok)
+            print("           Use NGsBlk <= %d RL in the supercell calculation or enlarge it in the unit-cell calculation." % self.ng_ok)
         if n1:
             print("           Missing classes: use a unit-cell q-grid commensurate with the supercell one.")
 
     # ------------------------------------------------------------------
+    def reference(self, path=None):
+        """Screening of a reference supercell database with the same layout: (nq,ng,ng) or (nw,nq,ng,ng)"""
+        path = path or self.sc_em1s
+        frag = [_read_fragment(path, self.name, iq+1)[0] for iq in range(len(self.sc_q))]
+        X = np.array(frag)
+        return X[:, 0] if self.nw == 1 else np.transpose(X, (1, 0, 2, 3))
+
     def compare(self, sc_em1s=None):
         """
-        Compare with an existing supercell ndb.em1s (reference calculation).
+        Compare with an existing supercell database (reference calculation, same q and G list).
         Returns max |X_remapped - X_reference| on the remapped elements.
         """
-        from yambopy.dbs.em1sdb import YamboStaticScreeningDB
         if self.X is None: self.remap()
-        ref = YamboStaticScreeningDB(save=self.sc_save, em1s=sc_em1s or self.sc_em1s, filename=self.em1s_name)
-        if ref.X.shape != self.X.shape: raise ValueError("Different shapes: %s vs %s" % (ref.X.shape, self.X.shape))
+        ref = self.reference(sc_em1s)
+        if ref.shape != self.X.shape: raise ValueError("Different shapes: %s vs %s" % (ref.shape, self.X.shape))
         m = (self.status == 0)
         mask = m[:, :, None] & m[:, None, :]
-        d = np.abs(self.X - ref.X)[mask]
+        d = np.abs(self.X - ref)
+        if self.nw > 1: d = d.max(axis=0)
+        d = d[mask]
         return d.max() if d.size else 0.
 
     # ------------------------------------------------------------------
     def write(self, path):
         """
-        Write the remapped ndb.em1s and ndb.em1s_fragment_* in the folder path.
+        Write the remapped ndb.em1s (ndb.pp) and its fragments in the folder path.
 
-        The supercell em1s is used as a template (header, serial number, layout);
+        The supercell database is used as a template (header, serial number, layout);
         only the X_Q_n variables are replaced.
         """
         if self.X is None: self.remap()
-        name = self.em1s_name
+        name = self.name
         src = self.sc_em1s
         nq = len(self.sc_q)
         frag = lambda d, i: os.path.join(d, "%s_fragment_%d" % (name, i+1))
@@ -528,20 +603,22 @@ class YamboEm1sRemap:
                 raise FileNotFoundError("Template fragment %s not found: the supercell %s must be complete "
                                         "(header + one fragment per q-point)." % (frag(src, iq), name))
         if os.path.abspath(path) == os.path.abspath(src):
-            raise ValueError("Output folder must differ from the supercell em1s folder (template).")
+            raise ValueError("Output folder must differ from the supercell template folder.")
         if os.path.isdir(path): shutil.rmtree(path)
         os.makedirs(path)
         shutil.copyfile(os.path.join(src, name), os.path.join(path, name))
+        ng = len(self.sc_g)
         for iq in range(nq):
             shutil.copyfile(frag(src, iq), frag(path, iq))
             with Dataset(frag(path, iq), 'r+') as db:
                 var = db.variables['X_Q_%d' % (iq+1)]
-                if var.shape != (1, self.X.shape[1], self.X.shape[2], 2):
-                    raise ValueError("Unexpected layout %s of X_Q_%d" % (str(var.shape), iq+1))
+                if var.shape != (self.nw, ng, ng, 2):
+                    raise ValueError("Unexpected layout %s of X_Q_%d (expected %s)" % (str(var.shape), iq+1, str((self.nw, ng, ng, 2))))
                 # the file stores the transpose of the matrix read by YamboStaticScreeningDB
-                Xt = self.X[iq].T
-                var[0, :, :, 0] = Xt.real
-                var[0, :, :, 1] = Xt.imag
+                Xq = self.X[iq][None] if self.nw == 1 else self.X[:, iq]
+                Xt = np.transpose(Xq, (0, 2, 1))
+                var[:, :, :, 0] = Xt.real
+                var[:, :, :, 1] = Xt.imag
         if self.verbose: print("[remap] remapped %s written in %s" % (name, path))
 
 
@@ -554,9 +631,11 @@ def main(argv=None):
     ap.add_argument('--sc-save', required=True, help="supercell SAVE (ns.db1)")
     ap.add_argument('--sc-em1s', required=True, help="folder with the supercell ndb.em1s* (template)")
     ap.add_argument('-o', '--output', required=True, help="output folder for the remapped em1s")
+    ap.add_argument('--name', default=None, help="ndb.em1s or ndb.pp (default: automatic)")
+    ap.add_argument('--allow-cutoff', action='store_true', help="accept a Coulomb cutoff (only if identical in both cells)")
     ap.add_argument('--check', action='store_true', help="check the consistency of the unit-cell symmetries")
     a = ap.parse_args(argv)
-    rm = YamboEm1sRemap(a.uc_save, a.uc_em1s, a.sc_save, a.sc_em1s)
+    rm = YamboEm1sRemap(a.uc_save, a.uc_em1s, a.sc_save, a.sc_em1s, em1s_name=a.name, allow_cutoff=a.allow_cutoff)
     if a.check: rm.check_symmetries()
     rm.remap()
     rm.write(a.output)

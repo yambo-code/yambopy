@@ -60,8 +60,10 @@ def model(p, pp, atoms, rlat):
     """exact kernel between absolute momenta p (n,3) and pp (m,3), cartesian units (no 2pi)"""
     s = 3.0
     n2 = lambda x: (2*np.pi)**2*np.sum(x**2, axis=1)
+    # symmetric under p<->p' and even, complex: the kernel is reciprocal K(p,p')=K(-p',-p) but NOT hermitian
     h = (np.exp(-s*n2(p))[:, None]*np.exp(-s*n2(pp))[None, :]
-         * (1.0 + 0.7*(2*np.pi)**2*(p @ pp.T) + 0.2*n2(p)[:, None]))
+         * (1.0 + 0.7*(2*np.pi)**2*(p @ pp.T) + 0.2*(n2(p)[:, None] + n2(pp)[None, :]))
+         * (1.0 + 0.3j*(n2(p)[:, None] + n2(pp)[None, :])))
     d = p[:, None, :] - pp[None, :, :]
     # d must be in the UC reciprocal lattice
     red = d @ np.linalg.inv(rlat.T).T
@@ -206,3 +208,63 @@ def test_real_data_symmetry_consistency():
     dev, ref, n = rm.check_symmetries()
     if n:
         assert dev < 1e-4*max(ref, 1e-12) + 1e-6
+
+
+# ---------------------------------------------------------------------------
+# plasmon-pole screening: several frequencies, same transformation
+# ---------------------------------------------------------------------------
+def test_multifrequency_remap():
+    """X with a frequency axis (e.g. omega=0 and omega=i ppaE of ndb.pp) is remapped frequency by frequency"""
+    uc = make_uc('diamond')
+    X2 = np.array([uc['X'], 0.37*uc['X']**2 + 0.1j*uc['X']])     # (2,nq,ng,ng)
+    rlat_sc = rec_lat(SC_MATRICES['skew2'] @ LAT)
+    gl = np.array(list(itertools.product(range(-4, 5), repeat=3)))
+    gsc = gl @ rlat_sc
+    gsc = gsc[np.linalg.norm(gsc, axis=1) < 1.3*np.linalg.norm(uc['rlat'][0])]
+    qsc = (np.array([[0, 0, 0], [1, 0, 0], [2, 3, 5]])/6.) @ uc['rlat']
+    X, st = remap_static_screening(LAT, uc['sym'], uc['tau'], uc['trev'], uc['q'], uc['g'], X2, qsc, gsc)
+    assert X.shape == (2, 3, len(gsc), len(gsc))
+    for w in range(2):
+        Xw, stw = remap_static_screening(LAT, uc['sym'], uc['tau'], uc['trev'], uc['q'], uc['g'], X2[w], qsc, gsc)
+        np.testing.assert_array_equal(X[w], Xw)
+    # the first frequency is the model itself
+    for iq, q in enumerate(qsc):
+        P = q + gsc
+        ok = st[iq] == 0
+        m = ok[:, None] & ok[None, :]
+        assert np.abs(X[0, iq] - model(P, P, uc['atoms'], uc['rlat']))[m].max() < 1e-12
+
+
+PP = '/home/attacc/SCRATCH/TEST_DIPOLES/hBN_2D.save/SAVE'
+
+
+@pytest.mark.skipif(not os.path.isfile(os.path.join(PP, 'ndb.pp_fragment_19')), reason="hBN ndb.pp test data not available")
+def test_pp_identity_remap_and_roundtrip(tmp_path):
+    from yambopy.em1s.em1s_remap import YamboEm1sRemap
+    from yambopy.dbs.em1sdb import YamboStaticScreeningDB
+    rm = YamboEm1sRemap(PP, PP, PP, PP, allow_cutoff=True, verbose=False)      # box z cutoff, same in "both" cells
+    assert rm.name == 'ndb.pp' and rm.nw == 2
+    X = rm.remap()
+    assert (rm.status == 0).all()
+    assert rm.compare() < 1e-7
+    # the static part agrees with the existing reader
+    ref = YamboStaticScreeningDB(save=PP, em1s=PP)
+    np.testing.assert_allclose(X[0], ref.X, atol=1e-7)
+    out = str(tmp_path/'pp')
+    rm.write(out)
+    assert rm.compare(out) < 1e-7
+    new = YamboStaticScreeningDB(save=PP, em1s=out)
+    np.testing.assert_allclose(new.X, ref.X, atol=1e-7)
+    with pytest.raises(NotImplementedError):
+        YamboEm1sRemap(PP, PP, PP, PP, verbose=False)                           # cutoff must be accepted explicitly
+
+
+@pytest.mark.skipif(not os.path.isfile(os.path.join(PP, 'ndb.pp_fragment_19')), reason="hBN ndb.pp test data not available")
+def test_pp_symmetry_consistency():
+    from yambopy.em1s.em1s_remap import YamboEm1sRemap
+    rm = YamboEm1sRemap(PP, PP, PP, PP, allow_cutoff=True, verbose=False)
+    dev, ref, n = rm.check_symmetries()
+    assert n > 0
+    # 1e-3 is the symmetry noise of this 2D database; a wrong time-reversal rule (complex conjugate
+    # instead of the reciprocity relation) gives O(1) deviations, 2.4 for this data
+    assert dev < 5e-3*ref

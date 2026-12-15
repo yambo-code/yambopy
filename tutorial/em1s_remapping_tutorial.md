@@ -45,13 +45,15 @@ calculation would additionally contain the effect of the defect, this is neglect
   translations and time reversal are read from `ns.db1` of the unit cell (Yambo / Lumen databases):
   - `X(Rp, Rp') = X(p, p')`  for symmorphic operations;
   - `X(Rp, Rp') = exp[-i (Rp-Rp').tau] X(p, p')` with fractional translation `tau` (non-symmorphic crystals);
-  - `X(Rp, Rp') = X(p, p')^*` for the operations that contain time reversal (`time_rev=1`, second half of the
-    operations of the database, stored as `-R`).
+  - `X(Rp, Rp') = exp[-i (Rp-Rp').tau] X(p', p)` for the operations that contain time reversal (`time_rev=1`,
+    second half of the operations of the database, stored as `-R`). This is the reciprocity relation: the
+    matrix stored by yambo is *not* hermitian, so the complex conjugate would be wrong (checked on a real
+    database; it is the same relation used by `lumen_pp` when it rotates the screening after `ypp -y`).
   
   The supercell is never rotated: X is computed directly for every q-point listed in the supercell database,
   so the supercell may have lower symmetry than the unit cell (e.g. a defect).
-- Magnetic symmetries (`mag_syms=1`) and Coulomb cutoffs (`slab z`, ...) are **not** supported (the cutoff box
-  of the supercell differs from the unit-cell one) and raise an error.
+- Magnetic symmetries (`mag_syms=1`) are **not** supported and raise an error. Coulomb cutoffs are refused
+  unless you explicitly accept them with `allow_cutoff=True` (see below).
 
 ### The two cutoffs
 
@@ -60,6 +62,20 @@ The unit-cell database contains `G` up to `NGsBlkXs` (call it `Gmax_UC`). A supe
 sorted by shell) are exactly remapped for all q (`rm.ng_ok`): use at most that number of RL vectors
 (`NGsBlkXs`) in the supercell calculation or enlarge `NGsBlkXs` in the unit-cell calculation. The elements that
 could not be remapped are set to zero, i.e. `eps^-1 = 1` (no screening) for those components.
+
+## Static screening and plasmon-pole screening
+
+The code works both on `ndb.em1s` (static screening) and on the plasmon-pole database `ndb.pp`
+(detected automatically if `ndb.em1s` is not in the folder, or forced with `em1s_name='ndb.pp'`).
+`ndb.pp` stores the screening at two frequencies, `omega=0` and `omega=i*ppaE`, from which yambo builds
+the plasmon-pole parameters when it reads the database. Both frequencies are matrix elements of the same
+operator and are remapped with the same transformation, so `rm.X` has a leading frequency axis
+`(2, nq_sc, ng_sc, ng_sc)` and the written `ndb.pp` keeps its layout. The supercell template must be a
+`ndb.pp` computed with the same plasmon-pole frequency (checked on `FREQ_sec`).
+
+**Coulomb cutoff.** A database computed with a cutoff (`box z`, `slab z`, ...) is refused by default. If the
+cutoff geometry is identical in the two cells (typical 2D case: in-plane supercell, same non-periodic axis
+and same length) `sqrt(v)(q+g)` is the same function and the remapping is exact: use `allow_cutoff=True`.
 
 ## Workflow
 
@@ -161,6 +177,5 @@ read from a real `ns.db1` are consistent with a real IBZ `ndb.em1s`.
 
 - The values in the template supercell `ndb.em1s` are replaced entirely; the remapped screening is the one of the
   pristine crystal. Local-field effects of the defect itself are not included.
-- Only static screening (`ndb.em1s`); plasmon-pole databases are not remapped.
 - Dense `(ng, ng)` matrices are built per q-point in memory: for supercells with thousands of G-vectors use the
   smallest `NGsBlkXs` that you really need.
