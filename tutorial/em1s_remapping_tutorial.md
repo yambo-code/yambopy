@@ -195,12 +195,33 @@ fractional translations are dropped. The model kernel is reciprocal but not herm
 | UC -> SC vs direct SC calculation, other q, `reinvert=True` | ~5e-3 |
 | same, `reinvert=False` | ~1e-2 (local-field block of the unit cell vs the 3 Ry block of the supercell) |
 
-The residual 5e-3 at q != Gamma is of the size of the truncation of the sum over bands: the unit-cell screening itself changes by
+**Second system: bulk hBN (`hbn_test/run_hbn_test.sh`, ~30 s).** Hexagonal, 4 atoms, non-symmorphic (24 operations, 12 with
+the fractional translation c/2), supercell `M=diag(2,1,1)` (8 atoms, 8 operations + time reversal, 10 q-points). The
+band numbers are chosen (18 in the unit cell, 36 in the supercell) such that the supercell bands are exactly the union
+of the unit-cell bands at the two folded k-points, so that both runs use the same set of transitions (the script
+checks the energies of the two calculations).
+
+| comparison | result |
+|---|---|
+| UC -> UC without symmetries (32 q) vs `lumen_pp.x -y` | 2e-8 |
+| symmetry check (different operations generating the same Q) | 2e-6 |
+| UC (6 Ry block, 63 G) -> SC (2 Ry block, 21 G) vs direct SC calculation, `reinvert=True`, remapped G-vectors | 2-3e-3 (5e-3 at the two q with the largest G) |
+| same, `reinvert=False` | 2-5e-2 |
+| remap with a 3 Ry instead of 6 Ry unit-cell block, `reinvert=True` | the two results differ by 3e-7 |
+
+Here the sets of bands coincide, so the residual 2-3e-3 is not a band-truncation effect. The last row shows that
+`eps` is indeed independent of the unit-cell block, and the direct supercell calculation itself violates the
+translation symmetry of the unit cell at the same level: its matrix elements between G-vectors of UC-inequivalent classes,
+that must vanish, are up to 2.7e-3 (at Gamma 3e-8). The residual is therefore the numerical accuracy of the supercell
+calculation (FFT/G-vector truncation of the Yambo kernels), and not an error of the remapping, which gives exact zero
+for the non-equivalent classes by construction.
+
+The residual 5e-3 at q != Gamma for Si is of the size of the truncation of the sum over bands: the unit-cell screening itself changes by
 4.7e-3 when `BndsRnXs` goes from 100 to 130 bands (and 2.8e-3 from 130 to 160). Yambo includes in the supercell the
 lowest `2N` bands of the two folded k-points, which is not the same set as the lowest `N` bands at each of the two
-unit-cell k-points. This is not an error of the remapping, but it means that a supercell calculation with a finite number of
-bands cannot be reproduced to better than the band-convergence of X; for converged calculations the two agree.
-(Note: not proven independently, the agreement should improve with the number of bands, which converge slowly.)
+unit-cell k-points. This is not an error of the remapping, but it means that a supercell calculation with a different set of
+bands cannot be reproduced to better than the band-convergence of X (use the band numbers of the hBN example,
+that select the same transitions, to avoid it).
 
 The pytest suite (`pytest yambopy/tests/test_em1s_remap.py`) contains all the model tests plus, when the data are
 available on the machine, the identity remapping of the Si/hBN databases, the round trip through

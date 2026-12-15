@@ -275,15 +275,16 @@ def test_pp_symmetry_consistency():
 # tutorial/em1s_remapping/si_test/run_si_test.sh (QE + Lumen), skipped when not available
 # ---------------------------------------------------------------------------
 LUMEN_RUNS = [
-    ('/home/attacc/SCRATCH/remap_test/uc/si.save', 'em1s_uc_nb100'),     # Td + time reversal
-    ('/home/attacc/SCRATCH/remap_test/ucns/si.save', 'em1s'),            # Oh with fractional translations
+    ('/home/attacc/SCRATCH/remap_test/uc/si.save', 'em1s_uc_nb100', True),     # Td + time reversal
+    ('/home/attacc/SCRATCH/remap_test/ucns/si.save', 'em1s', True),            # Oh with fractional translations
+    ('/home/attacc/SCRATCH/remap_test2/uc/bn.save', 'em1s_uc_b18', False),     # hBN bulk, translation c/2: sign irrelevant
 ]
 
 
-@pytest.mark.parametrize('base,em1s', LUMEN_RUNS)
-def test_matches_lumen_pp_rotation(base, em1s):
+@pytest.mark.parametrize('base,em1s,sign_matters', LUMEN_RUNS)
+def test_matches_lumen_pp_rotation(base, em1s, sign_matters):
     from yambopy.em1s.em1s_remap import YamboEm1sRemap
-    if not os.path.isfile(os.path.join(base, 'FixSymm', 'fix', 'ndb.em1s_fragment_64')):
+    if not os.path.isfile(os.path.join(base, 'FixSymm', 'fix', 'ndb.em1s')):
         pytest.skip("lumen_pp reference data not available")
     rm = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix', verbose=False)
     X = rm.remap()
@@ -291,7 +292,7 @@ def test_matches_lumen_pp_rotation(base, em1s):
     assert np.abs(X - rm.reference()).max() < 1e-4
     dev, ref, n = rm.check_symmetries()
     assert n > 0 and dev < 1e-3*ref
-    if rm.uc['nonsym']:
+    if rm.uc['nonsym'] and sign_matters:
         # the wrong sign of the translations must fail the check and the comparison
         bad = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix',
                              verbose=False, trans_sign=+1.)
