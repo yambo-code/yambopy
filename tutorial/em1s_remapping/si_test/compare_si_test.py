@@ -16,6 +16,12 @@ rm.check_symmetries()
 rm.remap()
 print("max |X_remap - X_lumen_pp| = %.2e" % np.abs(rm.X - rm.reference()).max())
 
+print("\n=== (a') plasmon-pole ndb.pp (omega=0 and omega=i ppaE): unit cell -> unit cell without symmetries, versus lumen_pp ===")
+up = run + '/uc/ppfix/'
+rm = YamboEm1sRemap(uc + 'SAVE', uc + 'pp_uc', up + 'FixSymm/SAVE', up + 'FixSymm/fixpp', verbose=False)
+rm.remap()
+print("max |X_remap - X_lumen_pp| = %.2e (omega=0), %.2e (omega=i ppaE)" % tuple(np.abs(rm.X[w] - rm.reference()[w]).max() for w in range(2)))
+
 print("\n=== (b) unit cell -> supercell, versus direct supercell calculation ===")
 for reinvert in (False, True):
     rm = YamboEm1sRemap(uc + 'SAVE', uc + 'em1s_uc', sc + 'SAVE', sc + 'em1s_sc', reinvert=reinvert, verbose=False)

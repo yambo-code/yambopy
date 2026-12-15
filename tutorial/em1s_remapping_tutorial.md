@@ -190,6 +190,7 @@ fractional translations are dropped. The model kernel is reciprocal but not herm
 |---|---|
 | remapping UC -> UC without symmetries (64 q-points) vs `lumen_pp.x -y` with `RmAllSymm` (independent Fortran rotation of `ndb.em1s`) | max difference 2e-5 (single precision), with and without fractional translations (non-symmorphic Si: 2e-8; wrong sign of the translations: 0.1) |
 | same, time reversal | the stored matrix is complex-symmetric, `X(Rp,Rp') = X(p',p)`; the complex-conjugate rule gives an O(1) error (checked also on a 2D hBN `ndb.pp` with a box cutoff) |
+| same for the plasmon-pole `ndb.pp` of Lumen (both frequencies) | 4e-5 |
 | UC -> SC vs direct SC calculation, Gamma, `reinvert=True` | 6e-5 |
 | UC -> SC vs direct SC calculation, other q, `reinvert=True` | ~5e-3 |
 | same, `reinvert=False` | ~1e-2 (local-field block of the unit cell vs the 3 Ry block of the supercell) |

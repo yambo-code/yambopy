@@ -59,5 +59,26 @@ mpirun -np 1 $LUMEN_BIN/lumen_pp.x -fixsym -Input fixsym.in > /dev/null
 sed -i 's/^#RmAllSymm/RmAllSymm/' fixsym.in
 mpirun -np 1 $LUMEN_BIN/lumen_pp.x -Input fixsym.in -Job "fix,em1s_uc" > fix.log     # -> FixSymm/{SAVE,fix}
 
+# same for the plasmon-pole database ndb.pp (two frequencies), in a copy of the SAVE (fixsyms refuses to overwrite FixSymm)
+cd $HERE/run/uc/si.save
+cat > pp.in <<EOT
+ppa
+Chimod= "Hartree"
+% BndsRnXp
+  1 | 60 |
+%
+NGsBlkXp= 8  Ry
+% LongDrXp
+ 1.000000 | 0.000000 | 0.000000 |
+%
+PPAPntXp= 27.21138  eV
+% DmRngeXp
+  0.10000 |  0.10000 | eV
+%
+EOT
+mpirun -np $NP $LUMEN_BIN/lumen.x -Input pp.in -Job pp_uc > pp.log
+mkdir -p ../ppfix; cp -r SAVE pp_uc fixsym.in ../ppfix/; cd ../ppfix
+mpirun -np 1 $LUMEN_BIN/lumen_pp.x -Input fixsym.in -Job "fixpp,pp_uc" > fixpp.log   # -> FixSymm/{SAVE,fixpp}
+
 cd $HERE
 python3 compare_si_test.py run

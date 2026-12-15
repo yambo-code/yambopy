@@ -323,3 +323,15 @@ def test_reinvert_reproduces_block_inversion():
             if len(sel) == 0: continue
             expect = np.linalg.inv(E(P[sel], P[sel])) - np.eye(len(sel))
             assert np.abs(X[iq][np.ix_(sel, sel)] - expect).max() < 1e-10
+
+
+def test_pp_matches_lumen_pp_rotation():
+    from yambopy.em1s.em1s_remap import YamboEm1sRemap
+    base = '/home/attacc/SCRATCH/remap_test/uc'
+    if not os.path.isfile(base + '/ppfix/FixSymm/fixpp/ndb.pp_fragment_64'):
+        pytest.skip("lumen_pp ndb.pp reference data not available")
+    rm = YamboEm1sRemap(base + '/si.save/SAVE', base + '/ppfix/pp_uc', base + '/ppfix/FixSymm/SAVE',
+                        base + '/ppfix/FixSymm/fixpp', verbose=False)
+    assert rm.name == 'ndb.pp' and rm.nw == 2
+    X = rm.remap()
+    assert np.abs(X - rm.reference()).max() < 1e-4
