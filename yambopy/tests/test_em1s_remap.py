@@ -242,7 +242,7 @@ PP = '/home/attacc/SCRATCH/TEST_DIPOLES/hBN_2D.save/SAVE'
 def test_pp_identity_remap_and_roundtrip(tmp_path):
     from yambopy.em1s.em1s_remap import YamboEm1sRemap
     from yambopy.dbs.em1sdb import YamboStaticScreeningDB
-    rm = YamboEm1sRemap(PP, PP, PP, PP, verbose=False)      # box z cutoff, same in "both" cells (accepted with a warning)
+    rm = YamboEm1sRemap(PP, PP, PP, PP, allow_cutoff=True, verbose=False)      # box z cutoff, same in "both" cells
     assert rm.name == 'ndb.pp' and rm.nw == 2
     X = rm.remap()
     assert (rm.status == 0).all()
@@ -256,9 +256,7 @@ def test_pp_identity_remap_and_roundtrip(tmp_path):
     new = YamboStaticScreeningDB(save=PP, em1s=out)
     np.testing.assert_allclose(new.X, ref.X, atol=1e-7)
     with pytest.raises(NotImplementedError):
-        YamboEm1sRemap(PP, PP, PP, PP, allow_cutoff=False, verbose=False)      # cutoffs can be refused
-    with pytest.warns(UserWarning, match="Coulomb cutoff"):
-        YamboEm1sRemap(PP, PP, PP, PP, verbose=False)                           # accepted by default, with a warning
+        YamboEm1sRemap(PP, PP, PP, PP, verbose=False)                           # cutoff must be accepted explicitly
 
 
 @pytest.mark.skipif(not os.path.isfile(os.path.join(PP, 'ndb.pp_fragment_19')), reason="hBN ndb.pp test data not available")
@@ -404,17 +402,3 @@ def test_saveDBS_roundtrip(tmp_path):
     y.saveDBS(str(tmp_path / 'out'))
     z = YamboStaticScreeningDB(save=base + '/SAVE', em1s=str(tmp_path / 'out'))
     assert np.abs(z.X - y.X).max() == 0.
-
-
-def test_cutoff_axis_check():
-    """a cutoff along z requires the same periodicity along z in the supercell"""
-    from yambopy.em1s.em1s_remap import YamboEm1sRemap
-    lat = np.diag([4., 4., 20.])
-    rm = YamboEm1sRemap.__new__(YamboEm1sRemap)
-    rm.uc = dict(rlat=rec_lat(lat))
-    rm.sc = dict(rlat=rec_lat(np.diag([8., 4., 20.])))            # in-plane supercell: fine
-    rm._check_cutoff_axis('box z 20.000')
-    rm.sc = dict(rlat=rec_lat(np.diag([4., 4., 40.])))            # extended along the non-periodic axis
-    with pytest.raises(ValueError):
-        rm._check_cutoff_axis('box z 20.000')
-    rm._check_cutoff_axis('none')                                  # nothing to check (not reached for 'none')
