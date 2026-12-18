@@ -6,7 +6,8 @@ GW/BSE calculation (defects, alloys, molecules on surfaces, ...) can use the scr
 crystal without recomputing the response function in the large cell.
 
 - Examples are in: tutorial/em1s_remapping
-- Yambopy code is at: yambopy/em1s/em1s_remap.py (class `YamboEm1sRemap`, core `ScreeningRemapper`)
+- Yambopy code is at: yambopy/em1s/em1s_remap.py (class `YamboEm1sRemap`, core `ScreeningRemapper`) and
+  yambopy/em1s/em1s_rotate.py (`YamboEm1sRotate`, expansion of the IBZ used by the remapping)
 - Tests: `pytest yambopy/tests/test_em1s_remap.py`
 
 ## The idea
@@ -21,11 +22,13 @@ label them:
 `g-g'` is not a unit-cell reciprocal vector. Since `q+g = Q+G` also the Coulomb factors `sqrt(v)` stored in
 `ndb.em1s` are identical, so the stored matrix can be copied as it is.
 
-For each supercell `q` and each `g` the code therefore (see `ScreeningRemapper.remap_q`)
+The code first expands the unit-cell screening from the IBZ to the full BZ with `YamboEm1sRotate` (using the symmetries,
+fractional translations and time reversal of the unit-cell `ns.db1`, see the section below). Then, for each supercell `q`
+and each `g` (see `ScreeningRemapper.remap_q`)
 
-1. computes the absolute momentum `p = q+g` and finds the unit-cell class `Q = p mod G_UC`;
-2. rotates the IBZ screening of the unit cell to that `Q` (on the fly, using the symmetries of the unit-cell `ns.db1`);
-3. copies the block `X_UC(Q)_{G,G'}` into `X_SC(q)_{g,g'}` for all the `g` of the same class and puts zero between
+1. it computes the absolute momentum `p = q+g` and finds the unit-cell class `Q = p mod G_UC`;
+2. it takes the full-BZ screening of the unit cell at that `Q`;
+3. it copies the block `X_UC(Q)_{G,G'}` into `X_SC(q)_{g,g'}` for all the `g` of the same class and puts zero between
    different classes.
 
 What you get is the screening of the pristine crystal written in the supercell basis, i.e. exactly what is
@@ -289,5 +292,7 @@ full-BZ screening is then folded onto the supercell. Requirements of the expansi
   pristine crystal. Local-field effects of the defect itself are not included.
 - At Gamma the head/wings of the screening are those of the field direction (`LongDrXs`) used in the unit-cell
   calculation: use the same direction in the supercell run (the symmetry-rotated Gamma class is not used).
+- The expansion with `YamboEm1sRotate` needs the list of G-vectors to be closed under the point group (complete shells,
+  `NGsBlkXs` in Ry): otherwise it stops with an error.
 - Dense `(ng, ng)` matrices are built per q-point in memory: for supercells with thousands of G-vectors use the
   smallest `NGsBlkXs` that you really need.
