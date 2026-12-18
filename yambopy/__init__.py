@@ -35,7 +35,7 @@ Modules:
 
     em1s
         - YamboEm1sRotate: rotate em1s from IBZ to BZ
-        - YamboEm1sExpand: expand em1s from unit cell to supercell [IN DEVELOPMENT]
+        - YamboEm1sRemap: remap (fold) the static screening of a unit cell onto a supercell (any q, symmetries)
     analyse:
         - YamboAnalyser: read .json files generated with yamboout and plot them together
 """
@@ -44,6 +44,7 @@ import numpy as np
 #tools and units
 from yambopy.tools.jsonencoder import *
 from yambopy.tools.types import *
+from yambopy.tools.latex import *
 from yambopy.units import *
 from yambopy.zeros import *
 
@@ -53,6 +54,9 @@ from yambopy.lattice import *
 
 #skw interpolator (adapted from abipy version)
 from yambopy.tools.skw import *
+
+#tetrahedron interpolation
+from yambopy.tools.tetra import *
 
 #yambo databases
 from yambopy.dbs.dipolesdb import *

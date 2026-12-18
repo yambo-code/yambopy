@@ -1,0 +1,27 @@
+&control
+  calculation='scf', prefix='bn', pseudo_dir='./', outdir='./', verbosity='high'
+/
+&system
+  ibrav=0, celldm(1)=4.716, nat=8, ntyp=2, ecutwfc=30, nbnd=24
+/
+&electrons
+  conv_thr=1d-10, diago_full_acc=.true.
+/
+CELL_PARAMETERS alat
+  2.0 0.0 0.0
+ -0.5 0.8660254 0.0
+  0.0 0.0 2.582
+ATOMIC_SPECIES
+ B 10.8 B.pz-vbc.UPF
+ N 14.0 N.pz-vbc.UPF
+ATOMIC_POSITIONS crystal
+ B 0.333333350 0.333333300 0.000000000
+ B 0.833333350 0.333333300 0.000000000
+ N -0.333333350 -0.333333300 0.000000000
+ N 0.166666650 -0.333333300 0.000000000
+ B -0.333333350 -0.333333300 0.500000000
+ B 0.166666650 -0.333333300 0.500000000
+ N 0.333333350 0.333333300 0.500000000
+ N 0.833333350 0.333333300 0.500000000
+K_POINTS automatic
+ 2 4 2 0 0 0
