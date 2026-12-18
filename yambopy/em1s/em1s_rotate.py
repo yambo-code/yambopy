@@ -220,7 +220,9 @@ class YamboEm1sRotate():
 
         - time reversal is used (S->IS)
 
-            :math:  D_{g1,g2}(ISq) = [ D_{(IS)^-1g1,(IS)^-1g2}(q) ]^*
+            :math:  D_{g1,g2}(ISq) = D_{(IS)^-1g2,(IS)^-1g1}(q)
+
+          (reciprocity: transposed indices; it is the complex conjugate only if D is Hermitian)
 
         - if the operation has a fractional translation tau (non-symmorphic crystals) the result is multiplied by
 
@@ -237,10 +239,11 @@ class YamboEm1sRotate():
             sub    = self.Xw[:,iq_ibz][:,idx][:,:,idx]
             # No TR
             if self.inv_type=='spatial' or iS<self.inv_index: Xw[:,iq] = sub
-            # TR
-            else:                                             Xw[:,iq] = np.conj(sub)
+            # TR: reciprocity, X(p,p') = X(-p',-p) (transposed indices). For a Hermitian matrix this is the complex
+            # conjugate, but the stored matrix is not exactly Hermitian (single precision, and O(1) with a Coulomb cutoff)
+            else:                                             Xw[:,iq] = np.swapaxes(sub,-1,-2)
             # Fractional translation tau of the operation: D(Sq+G1,Sq+G2) = exp[-2 pi i (G1-G2).tau] D(q+S^-1G1,q+S^-1G2)
-            # (the same factor for the operations with time reversal, applied after the conjugation)
+            # (the same factor for the operations with time reversal, applied after the transposition)
             if np.abs(self.tau[iS]).max() > 0:
                 f = np.exp(-2j*np.pi*(self.gvectors @ self.tau[iS]))
                 Xw[:,iq] *= (f[:,None]*np.conj(f)[None,:])[None]
