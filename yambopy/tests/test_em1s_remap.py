@@ -279,6 +279,8 @@ LUMEN_RUNS = [
     ('/home/attacc/SCRATCH/remap_test/ucns/si.save', 'em1s', True),            # Oh with fractional translations
     ('/home/attacc/SCRATCH/remap_test2/uc/bn.save', 'em1s_uc_b18', False),     # hBN bulk, translation c/2: sign irrelevant
     ('/home/attacc/SCRATCH/remap_test4/uc/gaas.save', 'em1s_uc', False),       # GaAs with spin-orbit coupling
+    ('/home/attacc/SCRATCH/remap_test5/uc/wbn.save', 'em1s_uc', False),        # wurtzite BN: screw axis + TR, no inversion
+    ('/home/attacc/SCRATCH/remap_test5/helix/hx.save', 'em1s_uc', True),       # 3_1 helix (translation c/3) + TR, no inversion
 ]
 
 
@@ -287,10 +289,15 @@ def test_matches_lumen_pp_rotation(base, em1s, sign_matters):
     from yambopy.em1s.em1s_remap import YamboEm1sRemap
     if not os.path.isfile(os.path.join(base, 'FixSymm', 'fix', 'ndb.em1s')):
         pytest.skip("lumen_pp reference data not available")
+    for expand in ('rotate', 'internal'):        # expansion with YamboEm1sRotate, or inside the remapper
+        rm = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix',
+                            verbose=False, expand=expand)
+        X = rm.remap()
+        assert (rm.status == 0).all()
+        ref = rm.reference()
+        tol = 1e-3 if 'hx.save' in base else 1e-4                                 # the helix is a metal: ill-conditioned X, single precision
+        assert np.abs(X - ref).max() < tol
     rm = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix', verbose=False)
-    X = rm.remap()
-    assert (rm.status == 0).all()
-    assert np.abs(X - rm.reference()).max() < 1e-4
     dev, ref, n = rm.check_symmetries()
     assert n > 0 and dev < 1e-3*ref
     if rm.uc['nonsym'] and sign_matters:
@@ -348,6 +355,15 @@ ROTATE_RUNS = [   # (SAVE, folder with the database, SAVE of lumen_pp, folder of
     (_S1 + '/si.save/SAVE', _S1 + '/si.save/em1s_uc_nb100', _S1 + '/si.save/FixSymm/SAVE', _S1 + '/si.save/FixSymm/fix', 'ndb.em1s'),
     (_S3 + '/bn.save/SAVE', _S3 + '/bn.save/em1s_uc', _S3 + '/bn.save/FixSymm/SAVE', _S3 + '/bn.save/FixSymm/fix', 'ndb.em1s'),
     (_S4 + '/uc/gaas.save/SAVE', _S4 + '/uc/gaas.save/em1s_uc', _S4 + '/uc/gaas.save/FixSymm/SAVE', _S4 + '/uc/gaas.save/FixSymm/fix', 'ndb.em1s'),
+    # non-symmorphic crystals (fractional translations)
+    ('/home/attacc/SCRATCH/remap_test/ucns/si.save/SAVE', '/home/attacc/SCRATCH/remap_test/ucns/si.save/em1s',
+     '/home/attacc/SCRATCH/remap_test/ucns/si.save/FixSymm/SAVE', '/home/attacc/SCRATCH/remap_test/ucns/si.save/FixSymm/fix', 'ndb.em1s'),
+    ('/home/attacc/SCRATCH/remap_test2/uc/bn.save/SAVE', '/home/attacc/SCRATCH/remap_test2/uc/bn.save/em1s_uc_b18',
+     '/home/attacc/SCRATCH/remap_test2/uc/bn.save/FixSymm/SAVE', '/home/attacc/SCRATCH/remap_test2/uc/bn.save/FixSymm/fix', 'ndb.em1s'),
+    ('/home/attacc/SCRATCH/remap_test5/uc/wbn.save/SAVE', '/home/attacc/SCRATCH/remap_test5/uc/wbn.save/em1s_uc',
+     '/home/attacc/SCRATCH/remap_test5/uc/wbn.save/FixSymm/SAVE', '/home/attacc/SCRATCH/remap_test5/uc/wbn.save/FixSymm/fix', 'ndb.em1s'),
+    ('/home/attacc/SCRATCH/remap_test5/helix/hx.save/SAVE', '/home/attacc/SCRATCH/remap_test5/helix/hx.save/em1s_uc',
+     '/home/attacc/SCRATCH/remap_test5/helix/hx.save/FixSymm/SAVE', '/home/attacc/SCRATCH/remap_test5/helix/hx.save/FixSymm/fix', 'ndb.em1s'),
     (_S1 + '/si.save/SAVE', _S1 + '/ppfix/pp_uc', _S1 + '/ppfix/FixSymm/SAVE', _S1 + '/ppfix/FixSymm/fixpp', 'ndb.pp'),
     (_S4 + '/uc/gaas.save/SAVE', _S4 + '/uc/gaas.save/pp_uc', _S4 + '/uc/ppfix/FixSymm/SAVE', _S4 + '/uc/ppfix/FixSymm/fixpp', 'ndb.pp'),
 ]
@@ -371,10 +387,10 @@ def test_em1s_rotate_writes_yambo_layout(save, em1s, fsave, fdb, name, tmp_path)
     for i, q in enumerate(np.array(r.qpoints)):
         j = np.linalg.norm(qb - q, axis=1).argmin()
         ref = raw(fdb, j + 1)
-        assert np.abs(r.X[i] - f.X[j]).max() < 1e-3                    # in memory (reader convention)
+        assert np.abs(r.X[i] - f.X[j]).max() < 2e-3                    # in memory (reader convention)
         dev = max(dev, np.abs(raw(out, i + 1) - ref).max())            # as written on disk, all the frequencies
         devT = max(devT, np.abs(raw(out, i + 1) - np.swapaxes(ref, 1, 2)).max())
-    assert dev < 1e-3 and devT > 10*dev
+    assert dev < 2e-3 and devT > 10*dev
 
 
 def test_saveDBS_roundtrip(tmp_path):

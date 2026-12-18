@@ -476,6 +476,12 @@ class YamboEm1sRemap:
                          block, usually better converged). True: remap eps=(1+X)^-1 and invert it again in the
                          supercell block, i.e. exactly what yambo would compute in the supercell for the same RL
                          block (use it to compare with a reference supercell calculation).
+    - expand           : 'rotate' (default): the unit-cell screening is first expanded from the IBZ to the full BZ with
+                         YamboEm1sRotate (spatial and time-reversal symmetries and fractional translations), and the
+                         full-BZ screening is then folded onto the supercell. 'internal': the folding uses directly the
+                         IBZ data and the symmetry operations, G-vector by G-vector (also valid when the G-list is not
+                         closed under the point group, and for cutoffs that YamboEm1sRotate does not accept: the code
+                         switches to it automatically in that case).
     - verbose
 
     :: Output (attributes)
@@ -485,8 +491,12 @@ class YamboEm1sRemap:
     """
 
     def __init__(self, uc_save, uc_em1s, sc_save, sc_em1s, uc_db1='ns.db1', sc_db1='ns.db1',
-                 em1s_name=None, allow_nonsymmorphic=True, allow_cutoff=False, reinvert=False, trans_sign=None, verbose=True):
+                 em1s_name=None, allow_nonsymmorphic=True, allow_cutoff=False, reinvert=False, trans_sign=None,
+                 expand='rotate', verbose=True):
         self.verbose = verbose
+        self.expand = expand
+        self.trans_sign = trans_sign
+        if expand not in ('rotate', 'internal'): raise ValueError("expand must be 'rotate' or 'internal'")
         self.uc_save, self.uc_em1s = uc_save, uc_em1s
         self.sc_save, self.sc_em1s = sc_save, sc_em1s
         self.name = _find_name(uc_em1s, em1s_name)
@@ -496,6 +506,7 @@ class YamboEm1sRemap:
         self.em1s_name = self.name          # kept for backward compatibility
 
         # ---- unit cell
+        self.uc_db1 = uc_db1
         self.uc = read_cell(uc_save, uc_db1, trans_sign=trans_sign, verbose=verbose)
         if self.uc['nonsym'] and not allow_nonsymmorphic:
             raise NotImplementedError("The unit cell has fractional translations; use allow_nonsymmorphic=True.")
@@ -543,8 +554,32 @@ class YamboEm1sRemap:
             print("[remap] the IBZ rotates to %d distinct Q-classes of the full unit-cell BZ" % self.remapper.nclass)
         self.X = None
         self.status = None
+        self._engine = None
 
     # ------------------------------------------------------------------
+    def _get_engine(self):
+        """ScreeningRemapper used by remap(): on the full-BZ screening produced by YamboEm1sRotate, or on the IBZ one"""
+        if self._engine is not None: return self._engine
+        self._engine = self.remapper
+        if self.expand == 'rotate':
+            from yambopy.dbs.em1sdb import YamboStaticScreeningDB
+            from yambopy.em1s.em1s_rotate import YamboEm1sRotate
+            try:
+                y = YamboStaticScreeningDB(save=self.uc_save, em1s=self.uc_em1s)
+                rot = YamboEm1sRotate(y, save_path=self.uc_save, db1=self.uc_db1, trans_sign=self.trans_sign, quiet=True)
+            except (NotImplementedError, ValueError) as e:
+                if self.verbose: print("[remap] YamboEm1sRotate cannot be used (%s): expanding internally" % str(e).strip().splitlines()[0])
+                return self._engine
+            if rot.ngvectors != len(self.uc_g) or not np.allclose(rot.gvectors, self.uc_g, atol=1e-6):
+                raise RuntimeError("The G-vectors read by YamboEm1sRotate and by the remapper differ")
+            Xf = rot.Xw[0] if self.nw == 1 else rot.Xw
+            self._engine = ScreeningRemapper(self.uc['lat'], np.eye(3)[None], np.zeros((1, 3)), np.zeros(1, dtype=bool),
+                                             np.array(rot.qpoints), self.uc_g, Xf, reinvert=self.remapper.reinvert)
+            if self.verbose:
+                print("[remap] YamboEm1sRotate expanded the %d IBZ q-points to the %d q-points of the full BZ" %
+                      (len(self.uc_q), len(rot.qpoints)))
+        return self._engine
+
     def check_symmetries(self):
         """
         Verify that the symmetry operations (and fractional translations) are consistent with the data.
@@ -565,8 +600,9 @@ class YamboEm1sRemap:
         shape = (nq, ng, ng) if self.nw == 1 else (self.nw, nq, ng, ng)
         self.X = np.zeros(shape, dtype=self.uc_X.dtype)
         self.status = np.zeros((nq, ng), dtype=np.int8)
+        engine = self._get_engine()
         for iq, q in enumerate(self.sc_q):
-            xq, self.status[iq] = self.remapper.remap_q(q, self.sc_g)
+            xq, self.status[iq] = engine.remap_q(q, self.sc_g)
             if self.nw == 1: self.X[iq] = xq
             else:            self.X[:, iq] = xq
         # leading block of G-vectors remapped for every q (G-vectors are sorted by shell)

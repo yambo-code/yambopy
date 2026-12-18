@@ -39,7 +39,8 @@ def find_inversion_type(n_atoms,atom_pos,syms):
                 if np.allclose(atom1,-atom2): break            
                 inv_type='trev' # If we get here, we don't have it
 
-    # Search for inversion symmetry index
+    # Search for inversion symmetry index (if -1 is not among the operations there is no TR doubling either)
+    inv_index = len(syms)
     for i_s,sym in enumerate(syms):
         if np.allclose(sym, -1.*np.identity(3)):
             inv_index = i_s
@@ -71,7 +72,7 @@ class YamboEm1sRotate():
 
     """
 
-    def __init__(self,yem1s,save_path="SAVE",db1='ns.db1',path_output_DBs=None,verbose=0):
+    def __init__(self,yem1s,save_path="SAVE",db1='ns.db1',path_output_DBs=None,verbose=0,trans_sign=None,quiet=False):
 
         # Attributes imported from StaticScreeningDB    
         supported_cutoffs = ['none','slab z']
@@ -105,19 +106,29 @@ class YamboEm1sRotate():
         if verbose: iku_kpoints_ibz = database.variables['K-POINTS'][:].T
         database.close()
         self.nsyms = len(self.sym_car)
+        self.quiet = quiet
+        say = (lambda *a: None) if quiet else print
 
-        print("=== Rotating em1s... ===")
-        print(" * Getting q-map...  ")
+        # Fractional translations (non-symmorphic crystals): tau[iS] in bohr, with the convention
+        # that the operation is r -> R r + tau (the sign stored by yambo is detected from the atomic positions)
+        from yambopy.em1s.em1s_remap import read_cell
+        cell = read_cell(save_path,db1=db1,trans_sign=trans_sign,verbose=False)
+        self.tau = cell['tau']
+        self.nonsym = cell['nonsym']
+        if len(self.tau) != self.nsyms: raise ValueError("[ERROR] number of translations different from number of symmetries")
+
+        say("=== Rotating em1s... ===")
+        say(" * Getting q-map...  ")
 
         # Obtain transformed qpoints q'=Sq in the full BZ
         self.qpoints, self.qpoints_indices, self.syms_indices, _ = self.expand_kpoints(self.qpoints_ibz,self.sym_car,self.rlat)
         self.nqpoints = len(self.qpoints)
 
-        print(" * Getting G-map ...  ")
+        say(" * Getting G-map ...  ")
         # Obtain transformed gvectors G'=S^{-1}G
         self.Sm1G_table = self.inverse_Gvector_table()
 
-        print(" * Getting new em1s... ")
+        say(" * Getting new em1s... ")
 
         # Spatial inversion or T-rev?
         # [WARNING] We assume one of the two is used!
@@ -128,15 +139,15 @@ class YamboEm1sRotate():
         self.rotate_em1s()
 
         if path_output_DBs is not None:
-            print(" * Saving databases... [Remember that you might have to change the serial number!]")
+            say(" * Saving databases... [Remember that you might have to change the serial number!]")
             self.outpath = path_output_DBs
             self.saveDBS()
-        else: print(" [!] Enter value for path_output_DBs to print expanded ndb.em1s")
+        elif not quiet: print(" [!] Enter value for path_output_DBs to print expanded ndb.em1s")
 
         # Print kpts for PW nosym run
         if verbose: self.print_kpts_PW_format(iku_kpoints_ibz,units='rlu')
 
-        print("===      Done.       ===")
+        say("===      Done.       ===")
 
     def expand_kpoints(self,kpoints,syms,rlat,atol=1e-6,verbose=0):
         """
@@ -211,6 +222,10 @@ class YamboEm1sRotate():
 
             :math:  D_{g1,g2}(ISq) = [ D_{(IS)^-1g1,(IS)^-1g2}(q) ]^*
 
+        - if the operation has a fractional translation tau (non-symmorphic crystals) the result is multiplied by
+
+            :math:  exp[-2 pi i (g1-g2).tau]
+
         """
         nw = self.Xw.shape[0]
         Xw = np.zeros([nw,self.nqpoints,self.ngvectors,self.ngvectors],dtype=np.complex64)
@@ -224,6 +239,11 @@ class YamboEm1sRotate():
             if self.inv_type=='spatial' or iS<self.inv_index: Xw[:,iq] = sub
             # TR
             else:                                             Xw[:,iq] = np.conj(sub)
+            # Fractional translation tau of the operation: D(Sq+G1,Sq+G2) = exp[-2 pi i (G1-G2).tau] D(q+S^-1G1,q+S^-1G2)
+            # (the same factor for the operations with time reversal, applied after the conjugation)
+            if np.abs(self.tau[iS]).max() > 0:
+                f = np.exp(-2j*np.pi*(self.gvectors @ self.tau[iS]))
+                Xw[:,iq] *= (f[:,None]*np.conj(f)[None,:])[None]
 
         self.Xw = Xw
         X = Xw[0]
