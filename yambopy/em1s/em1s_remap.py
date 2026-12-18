@@ -57,10 +57,12 @@ Conventions
 * plasmon-pole databases (ndb.pp) store the screening at two frequencies (omega=0 and
   omega=i*ppaE); both are remapped in the same way (the pole parameters are computed by
   yambo from them when the database is read).
-* Coulomb cutoffs: only if the cutoff geometry is identical in the two cells (allow_cutoff=True).
+* Coulomb cutoffs: accepted with a warning (allow_cutoff=True, the default) but correct only if the cutoff geometry is
+  identical in the two cells.
 """
 import os
 import shutil
+import warnings
 import numpy as np
 from netCDF4 import Dataset
 from yambopy.lattice import rec_lat
@@ -469,9 +471,11 @@ class YamboEm1sRemap:
                          plasmon-pole parameters are then computed by yambo from them as usual.
                          The unit-cell and supercell databases must use the same frequencies (same PPAPntXp).
     - allow_nonsymmorphic : use the fractional translations of the unit-cell symmetries
-    - allow_cutoff     : accept databases computed with a Coulomb cutoff. This is correct ONLY if the
-                         cutoff geometry is identical in the two cells (e.g. 2D box/slab cutoff with the same
-                         non-periodic axis and the same length), so that sqrt(v)(q+g) is the same function.
+    - allow_cutoff     : (default True, with a warning) accept databases computed with a Coulomb cutoff. This is correct ONLY
+                         if the cutoff geometry is identical in the two cells (e.g. 2D box/slab cutoff with the same
+                         non-periodic axis and the same length), so that sqrt(v)(q+g) is the same function. The cutoff
+                         string must be the same in the two databases and the supercell must not be extended along the
+                         non-periodic axis (checked); anything else is the responsibility of the user.
     - reinvert         : False (default): copy the blocks of eps^-1 (the local fields are those of the unit-cell
                          block, usually better converged). True: remap eps=(1+X)^-1 and invert it again in the
                          supercell block, i.e. exactly what yambo would compute in the supercell for the same RL
@@ -485,7 +489,7 @@ class YamboEm1sRemap:
     """
 
     def __init__(self, uc_save, uc_em1s, sc_save, sc_em1s, uc_db1='ns.db1', sc_db1='ns.db1',
-                 em1s_name=None, allow_nonsymmorphic=True, allow_cutoff=False, reinvert=False, trans_sign=None,
+                 em1s_name=None, allow_nonsymmorphic=True, allow_cutoff=True, reinvert=False, trans_sign=None,
                  verbose=True):
         self.verbose = verbose
         self.trans_sign = trans_sign
@@ -503,9 +507,12 @@ class YamboEm1sRemap:
         if self.uc['nonsym'] and not allow_nonsymmorphic:
             raise NotImplementedError("The unit cell has fractional translations; use allow_nonsymmorphic=True.")
         self.uc_q, self.uc_g, cutoff = _read_header(uc_em1s, self.uc['alat'], self.name)
-        if cutoff != 'none' and not allow_cutoff:
-            raise NotImplementedError("[ERROR] The unit-cell %s was computed with the Coulomb cutoff '%s'. It can be remapped only if "
-                                      "the supercell uses the identical cutoff geometry: use allow_cutoff=True." % (self.name, cutoff))
+        if cutoff != 'none':
+            if not allow_cutoff:
+                raise NotImplementedError("[ERROR] The unit-cell %s was computed with the Coulomb cutoff '%s' and allow_cutoff=False." % (self.name, cutoff))
+            warnings.warn("The unit-cell %s was computed with the Coulomb cutoff '%s'. The remapping is exact only if the cutoff "
+                          "geometry is identical in the supercell (same non-periodic axis, same length, same shape): the string of the "
+                          "cutoff and the periodicity along the cutoff axis are checked, nothing else." % (self.name, cutoff), stacklevel=2)
         nq_uc = len(self.uc_q)
         frag = [_read_fragment(uc_em1s, self.name, iq+1) for iq in range(nq_uc)]
         self.uc_freq = frag[0][1]
@@ -531,6 +538,7 @@ class YamboEm1sRemap:
             raise ValueError("The supercell lattice is not an integer combination of the unit-cell one "
                              "(check that both ns.db1 use the same cartesian frame):\n%s" % np.array2string(M, precision=4))
         self.M = np.rint(M).astype(int)
+        if cutoff != 'none': self._check_cutoff_axis(cutoff)
         self.nrep = abs(int(round(np.linalg.det(self.M))))
         if self.verbose:
             print("[remap] database: %s (%d frequenc%s)" % (self.name, self.nw, 'y' if self.nw == 1 else 'ies'))
@@ -549,6 +557,24 @@ class YamboEm1sRemap:
         self._engine = None
 
     # ------------------------------------------------------------------
+    def _check_cutoff_axis(self, cutoff):
+        """A cutoff acting along a cartesian axis (box z, slab z, cylinder x ...) requires the same periodicity along it"""
+        import itertools
+        toks = [t for t in cutoff.replace('.', ' ').split() if t and set(t) <= set('xyz')]
+        axes = sorted(set(''.join(toks)))
+        coef = np.array(list(itertools.product(range(-3, 4), repeat=3)))
+        def spacing(rlat, ax):
+            v = np.abs((coef @ rlat)[:, ax])
+            v = v[v > 1e-6]
+            return v.min() if len(v) else np.inf
+        for a in axes:
+            ax = 'xyz'.index(a)
+            su, ss = spacing(self.uc['rlat'], ax), spacing(self.sc['rlat'], ax)
+            if abs(su - ss) > 1e-4*max(su, ss) and not (np.isinf(su) and np.isinf(ss)):
+                raise ValueError("The Coulomb cutoff '%s' acts along %s but the supercell is extended along that axis "
+                                 "(reciprocal spacing %.5f in the unit cell, %.5f in the supercell): the cutoff geometry "
+                                 "is not the same in the two cells." % (cutoff, a, su, ss))
+
     def _get_engine(self):
         """
         ScreeningRemapper used by remap(): the unit-cell screening is expanded from the IBZ to the full BZ with
@@ -692,11 +718,11 @@ def main(argv=None):
     ap.add_argument('--sc-em1s', required=True, help="folder with the supercell ndb.em1s* (template)")
     ap.add_argument('-o', '--output', required=True, help="output folder for the remapped em1s")
     ap.add_argument('--name', default=None, help="ndb.em1s or ndb.pp (default: automatic)")
-    ap.add_argument('--allow-cutoff', action='store_true', help="accept a Coulomb cutoff (only if identical in both cells)")
+    ap.add_argument('--no-cutoff', action='store_true', help="refuse databases computed with a Coulomb cutoff (default: accepted with a warning, correct only if the cutoff is identical in both cells)")
     ap.add_argument('--reinvert', action='store_true', help="remap eps and invert again in the supercell RL block")
     ap.add_argument('--check', action='store_true', help="check the consistency of the unit-cell symmetries")
     a = ap.parse_args(argv)
-    rm = YamboEm1sRemap(a.uc_save, a.uc_em1s, a.sc_save, a.sc_em1s, em1s_name=a.name, allow_cutoff=a.allow_cutoff, reinvert=a.reinvert)
+    rm = YamboEm1sRemap(a.uc_save, a.uc_em1s, a.sc_save, a.sc_em1s, em1s_name=a.name, allow_cutoff=not a.no_cutoff, reinvert=a.reinvert)
     if a.check: rm.check_symmetries()
     rm.remap()
     rm.write(a.output)

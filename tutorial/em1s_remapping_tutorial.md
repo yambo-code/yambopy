@@ -52,8 +52,8 @@ calculation would additionally contain the effect of the defect, this is neglect
   
   The supercell is never rotated: X is computed directly for every q-point listed in the supercell database,
   so the supercell may have lower symmetry than the unit cell (e.g. a defect).
-- Magnetic symmetries (`mag_syms=1`) are **not** supported and raise an error. Coulomb cutoffs are refused
-  unless you explicitly accept them with `allow_cutoff=True` (see below).
+- Magnetic symmetries (`mag_syms=1`) are **not** supported and raise an error. Coulomb cutoffs are accepted with a warning
+  (`allow_cutoff=True` is the default, `False` refuses them; see below).
 
 ### The two cutoffs
 
@@ -73,9 +73,11 @@ operator and are remapped with the same transformation, so `rm.X` has a leading 
 `(2, nq_sc, ng_sc, ng_sc)` and the written `ndb.pp` keeps its layout. The supercell template must be a
 `ndb.pp` computed with the same plasmon-pole frequency (checked on `FREQ_sec`).
 
-**Coulomb cutoff.** A database computed with a cutoff (`box z`, `slab z`, ...) is refused by default. If the
-cutoff geometry is identical in the two cells (typical 2D case: in-plane supercell, same non-periodic axis
-and same length) `sqrt(v)(q+g)` is the same function and the remapping is exact: use `allow_cutoff=True`.
+**Coulomb cutoff.** A database computed with a cutoff (`box z`, `slab z`, ...) is accepted with a warning
+(`allow_cutoff=False` or `--no-cutoff` refuse it). If the cutoff geometry is identical in the two cells (typical 2D case:
+in-plane supercell, same non-periodic axis and same length) `sqrt(v)(q+g)` is the same function and the remapping is exact.
+The code checks that the cutoff string is the same in the two databases and that the supercell is not extended along the
+non-periodic axis (error otherwise); the remaining conditions are up to you.
 
 ## Workflow
 
@@ -256,7 +258,7 @@ full-BZ screening is then folded onto the supercell. Requirements of the expansi
 - Coulomb cutoffs: `YamboEm1sRotate` has been tested only for `none` and `slab z`. For the others it prints a *warning* and goes on:
   the result is correct only if the cutoff geometry is invariant under all the symmetry operations (not validated here on a
   symmetry-reduced database with a cutoff, only on the full-BZ hBN monolayer with `box z`). `YamboEm1sRemap` needs in
-  addition `allow_cutoff=True` and the same cutoff in the supercell.
+  addition the same cutoff in the supercell.
 
 - **Fractional translations** (non-symmorphic crystals) are now supported: the rotated screening is multiplied by
   `exp[-2 pi i (G1-G2).tau]`, `tau` being the translation of the operation (read from `ns.db1`, the sign convention is
