@@ -336,3 +336,36 @@ def test_pp_matches_lumen_pp_rotation():
     assert rm.name == 'ndb.pp' and rm.nw == 2
     X = rm.remap()
     assert np.abs(X - rm.reference()).max() < 1e-4
+
+
+# ---------------------------------------------------------------------------
+# em1s_rotate: the databases written must have the same layout as the ones of Yambo (X(G1,G2) not X(G2,G1)),
+# compared with the full-BZ screening of lumen_pp (RmAllSymm). Data: tutorial scripts (Si Td+TR, hBN without inversion)
+# ---------------------------------------------------------------------------
+ROTATE_RUNS = [
+    ('/home/attacc/SCRATCH/remap_test/uc/si.save', 'em1s_uc_nb100'),
+    ('/home/attacc/SCRATCH/remap_test3/bn.save', 'em1s_uc'),
+]
+
+
+@pytest.mark.parametrize('base,em1s', ROTATE_RUNS)
+def test_em1s_rotate_writes_yambo_layout(base, em1s, tmp_path):
+    from netCDF4 import Dataset
+    from yambopy.dbs.em1sdb import YamboStaticScreeningDB
+    from yambopy.em1s.em1s_rotate import YamboEm1sRotate
+    if not os.path.isfile(os.path.join(base, 'FixSymm', 'fix', 'ndb.em1s')):
+        pytest.skip("lumen_pp reference data not available")
+    y = YamboStaticScreeningDB(save=base + '/SAVE', em1s=os.path.join(base, em1s))
+    out = str(tmp_path / 'rot')
+    r = YamboEm1sRotate(y, save_path=base + '/SAVE', path_output_DBs=out)
+    f = YamboStaticScreeningDB(save=base + '/FixSymm/SAVE', em1s=base + '/FixSymm/fix')
+    qb = np.array(f.car_qpoints)
+    raw = lambda p, n: np.array(Dataset(p + '/ndb.em1s_fragment_%d' % n)['X_Q_%d' % n][:])
+    dev = devT = 0.
+    for i, q in enumerate(np.array(r.qpoints)):
+        j = np.linalg.norm(qb - q, axis=1).argmin()
+        ref = raw(base + '/FixSymm/fix', j + 1)
+        assert np.abs(r.X[i] - f.X[j]).max() < 1e-3                    # in memory (reader convention)
+        dev = max(dev, np.abs(raw(out, i + 1) - ref).max())            # as written on disk
+        devT = max(devT, np.abs(raw(out, i + 1) - np.swapaxes(ref, 1, 2)).max())
+    assert dev < 1e-3 and devT > 10*dev

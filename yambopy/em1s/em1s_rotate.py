@@ -394,7 +394,10 @@ class YamboEm1sRotate():
             dbs_qbz['FREQ_sec_iq%d'%iq_aux][:]      = freq
 
             # Finally, store expanded screening
-            re, im = [self.X[iq_bz].real, self.X[iq_bz].imag]
+            # self.X follows the convention of YamboStaticScreeningDB (X = A.T, A being the content of the
+            # variable X_Q_n, with dimensions (freq, G', G, 2)): the transpose must be written back,
+            # otherwise the database contains X(G2,G1) instead of X(G1,G2)
+            re, im = [self.X[iq_bz].T.real, self.X[iq_bz].T.imag]
             dbs_qbz['X_Q_%d'%iq_aux][:] = np.stack((re,im),axis=2)
 
             dbs_qbz.close()
