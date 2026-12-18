@@ -247,11 +247,16 @@ available on the machine, the identity remapping of the Si/hBN databases, the ro
 ## `YamboEm1sRotate` (expansion of the IBZ) and its use in the remapping
 
 `yambopy.em1s.em1s_rotate.YamboEm1sRotate` expands the screening from the IBZ to the full BZ of the *same* cell,
-to be used for a run without symmetries. It is also the first step of `YamboEm1sRemap` (option `expand='rotate'`, the
-default): the unit-cell screening is expanded to the full BZ with `YamboEm1sRotate` and the full-BZ screening is folded onto
-the supercell. With `expand='internal'` the folding uses directly the IBZ data and the symmetry operations (it also works when the
-list of G-vectors is not closed under the point group, and with the cutoffs that `YamboEm1sRotate` does not accept; the
-code switches to it automatically in that case). The two give the same result within the single-precision noise.
+to be used for a run without symmetries. It is also the first step of `YamboEm1sRemap`: the unit-cell screening is
+expanded to the full BZ with `YamboEm1sRotate` (spatial and time-reversal symmetries, fractional translations) and the
+full-BZ screening is then folded onto the supercell. Requirements of the expansion:
+
+- the list of G-vectors must be closed under the point group (a sphere of complete shells, as with `NGsBlkXs` in Ry); if
+  `S^-1 G` is not in the list `YamboEm1sRotate` stops with an error (e.g. a block cut inside a shell);
+- Coulomb cutoffs: `YamboEm1sRotate` has been tested only for `none` and `slab z`. For the others it prints a *warning* and goes on:
+  the result is correct only if the cutoff geometry is invariant under all the symmetry operations (not validated here on a
+  symmetry-reduced database with a cutoff, only on the full-BZ hBN monolayer with `box z`). `YamboEm1sRemap` needs in
+  addition `allow_cutoff=True` and the same cutoff in the supercell.
 
 - **Fractional translations** (non-symmorphic crystals) are now supported: the rotated screening is multiplied by
   `exp[-2 pi i (G1-G2).tau]`, `tau` being the translation of the operation (read from `ns.db1`, the sign convention is
@@ -272,10 +277,10 @@ code switches to it automatically in that case). The two give the same result wi
   transposed indices) and can be wrong by O(1) with a Coulomb cutoff.
 - With `quiet=True` it does not print.
 
-| `screw_test` (UC -> UC without symmetries vs `lumen_pp`) | `YamboEm1sRotate` | `YamboEm1sRemap` (`rotate` / `internal`) |
+| `screw_test` (UC -> UC without symmetries vs `lumen_pp`) | `YamboEm1sRotate` | `YamboEm1sRemap` |
 |---|---|---|
-| wurtzite BN, 6_3 axis + TR | 3e-7 | 3e-7 / 3e-7 |
-| B helix, 3_1 axis + TR (metal, \|X\|~1, \|eps\|~50) | 5e-4 | 5e-4 / 5e-4 |
+| wurtzite BN, 6_3 axis + TR | 3e-7 | 3e-7 |
+| B helix, 3_1 axis + TR (metal, \|X\|~1, \|eps\|~50) | 5e-4 | 5e-4 |
 | helix, wrong sign of tau | - | 0.19 (symmetry check 6.6) |
 
 ## Limitations / to do

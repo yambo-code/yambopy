@@ -289,14 +289,12 @@ def test_matches_lumen_pp_rotation(base, em1s, sign_matters):
     from yambopy.em1s.em1s_remap import YamboEm1sRemap
     if not os.path.isfile(os.path.join(base, 'FixSymm', 'fix', 'ndb.em1s')):
         pytest.skip("lumen_pp reference data not available")
-    for expand in ('rotate', 'internal'):        # expansion with YamboEm1sRotate, or inside the remapper
-        rm = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix',
-                            verbose=False, expand=expand)
-        X = rm.remap()
-        assert (rm.status == 0).all()
-        ref = rm.reference()
-        tol = 1e-3 if 'hx.save' in base else 1e-4                                 # the helix is a metal: ill-conditioned X, single precision
-        assert np.abs(X - ref).max() < tol
+    rm = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix', verbose=False)
+    X = rm.remap()
+    assert (rm.status == 0).all()
+    ref = rm.reference()
+    tol = 1e-3 if 'hx.save' in base else 1e-4                                 # the helix is a metal: ill-conditioned X, single precision
+    assert np.abs(X - ref).max() < tol
     rm = YamboEm1sRemap(base + '/SAVE', os.path.join(base, em1s), base + '/FixSymm/SAVE', base + '/FixSymm/fix', verbose=False)
     dev, ref, n = rm.check_symmetries()
     assert n > 0 and dev < 1e-3*ref

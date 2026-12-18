@@ -80,7 +80,11 @@ class YamboEm1sRotate():
 
         if yem1s.filename not in ('ndb.em1s','ndb.pp'): raise NotImplementedError("[ERROR] The screening rotation is only implemented for ndb.em1s and ndb.pp.")
         self.filename     = yem1s.filename
-        if yem1s.cutoff not in supported_cutoffs: raise NotImplementedError("[ERROR] The em1s rotation is not currently implemented for cutoff %s."%yem1s.cutoff)
+        if yem1s.cutoff not in supported_cutoffs:
+            import warnings
+            warnings.warn("The em1s rotation has been tested only for the cutoffs %s, not for '%s'. The result is correct only if "
+                          "the cutoff geometry is invariant under all the symmetry operations of the crystal (e.g. no operation "
+                          "mixing the non-periodic direction with the periodic ones)."%(supported_cutoffs,yem1s.cutoff),stacklevel=2)
 
         self.rlat         = yem1s.rlat
         self.alat         = yem1s.alat
