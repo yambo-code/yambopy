@@ -64,7 +64,7 @@ class YamboEm1sRotate():
     - verbose         -> [OPTIONAL] If True, prints a list of kpoints for QE calculation of nosym system
 
     :: Output
-    - numpy array with expanded static screening 
+    - numpy array with expanded static screening (X) and, for ndb.pp, of all the frequencies (Xw)
     - [OPTIONAL] ndb.em1s and ndb.em1s_fragment_* databases corresponding to the 
     full BZ.
     - [OPTIONAL] data file 'kpoints_bz.dat' containing expanded rlu kpoint coordinates in PW format
@@ -77,7 +77,8 @@ class YamboEm1sRotate():
         supported_cutoffs = ['none','slab z']
         self.cutoff       = yem1s.cutoff
 
-        if yem1s.filename != 'ndb.em1s': raise NotImplementedError("[ERROR] The screening rotation is only implemented for ndb.em1s.")
+        if yem1s.filename not in ('ndb.em1s','ndb.pp'): raise NotImplementedError("[ERROR] The screening rotation is only implemented for ndb.em1s and ndb.pp.")
+        self.filename     = yem1s.filename
         if yem1s.cutoff not in supported_cutoffs: raise NotImplementedError("[ERROR] The em1s rotation is not currently implemented for cutoff %s."%yem1s.cutoff)
 
         self.rlat         = yem1s.rlat
@@ -89,6 +90,9 @@ class YamboEm1sRotate():
         self.ngvectors    = yem1s.ngvectors
         self.X_ibz        = yem1s.X
         self.em1s_path    = yem1s.em1s
+        # all the frequencies: ndb.em1s has one (static), the plasmon-pole ndb.pp has two (omega=0 and omega=i*ppaE)
+        # Xw[iw,iq,G1,G2] follows the same convention of YamboStaticScreeningDB (X = A.T); X is the first frequency
+        self.Xw           = self.read_frequencies(yem1s)
 
         self.k_output     = 'kpoints_bz.dat'
 
@@ -175,6 +179,20 @@ class YamboEm1sRotate():
 
         return Sm1G_table
 
+    def read_frequencies(self,yem1s):
+        """
+        Read the screening for all the frequencies stored in the fragments (X_Q_n has dimensions (freq,G',G,2),
+        the convention of YamboStaticScreeningDB is X = A.T for each frequency)
+        """
+        Xw = None
+        for iq in range(self.nqpoints_ibz):
+            fname = '%s/%s_fragment_%d'%(self.em1s_path,self.filename,iq+1)
+            with Dataset(fname) as db:
+                A = np.array(db.variables['X_Q_%d'%(iq+1)][:])
+            if Xw is None: Xw = np.zeros((A.shape[0],self.nqpoints_ibz,self.ngvectors,self.ngvectors),dtype=np.complex64)
+            Xw[:,iq] = np.swapaxes(A[...,0]+1j*A[...,1],1,2)
+        return Xw
+
     def rotate_em1s(self):
         """
         Rotation of static screening
@@ -194,23 +212,22 @@ class YamboEm1sRotate():
             :math:  D_{g1,g2}(ISq) = [ D_{(IS)^-1g1,(IS)^-1g2}(q) ]^*
 
         """
-        X = np.zeros([self.nqpoints,self.ngvectors,self.ngvectors],dtype=np.complex64)
-        
+        nw = self.Xw.shape[0]
+        Xw = np.zeros([nw,self.nqpoints,self.ngvectors,self.ngvectors],dtype=np.complex64)
+
         for iq in range(self.nqpoints):
             iq_ibz = self.qpoints_indices[iq] # Index of untransformed q_ibz
             iS     = self.syms_indices[iq]    # Index of symmetry Sq=q_ibz
-            for ig1 in range(self.ngvectors):
-                Sm1_ig1 = self.Sm1G_table[ig1,iS] # index of G' such as G'=S-1G    
-                for ig2 in range(self.ngvectors):
-                    Sm1_ig2 = self.Sm1G_table[ig2,iS] 
-                    # No TR
-                    if self.inv_type=='spatial' or iS<self.inv_index:
-                        X[iq,ig1,ig2]=self.X_ibz[iq_ibz,Sm1_ig1,Sm1_ig2]
-                    # TR
-                    if self.inv_type=='trev' and iS>=self.inv_index:
-                        X[iq,ig1,ig2]=np.conj(self.X_ibz[iq_ibz,Sm1_ig1,Sm1_ig2])
+            idx    = self.Sm1G_table[:,iS]    # idx[ig] = index of S^-1 G[ig]
+            sub    = self.Xw[:,iq_ibz][:,idx][:,:,idx]
+            # No TR
+            if self.inv_type=='spatial' or iS<self.inv_index: Xw[:,iq] = sub
+            # TR
+            else:                                             Xw[:,iq] = np.conj(sub)
 
-        self.X = X                   
+        self.Xw = Xw
+        X = Xw[0]
+        self.X = X                   # static screening (first frequency)
 
     def saveDBS(self):
         """
@@ -286,10 +303,10 @@ class YamboEm1sRotate():
             else: raise TypeError('\n[ERROR] Variable type not recognized. It should be either float (float32) or double (float64).\n')
         
         # New database
-        dbs = Dataset(path+'/ndb.em1s',mode='w',format='NETCDF4')
+        dbs = Dataset(path+'/'+self.filename,mode='w',format='NETCDF4')
 
         # Old database
-        dbs_ibz = Dataset(self.em1s_path+'/ndb.em1s')
+        dbs_ibz = Dataset(self.em1s_path+'/'+self.filename)
         ibz_dims = dbs_ibz.dimensions.values()
         ibz_vars = dbs_ibz.variables.values() 
 
@@ -366,7 +383,7 @@ class YamboEm1sRotate():
         """
 
         # Old database (reference for q=1)
-        dbs_ibz = Dataset(self.em1s_path+'/ndb.em1s_fragment_1')
+        dbs_ibz = Dataset(self.em1s_path+'/'+self.filename+'_fragment_1')
         ibz_dims = dbs_ibz.dimensions.values()
         ibz_vars = dbs_ibz.variables.values()
         pars = dbs_ibz.variables['FREQ_PARS_sec_iq1'][:]
@@ -378,7 +395,7 @@ class YamboEm1sRotate():
             iq_aux = iq_bz+1
             pars[0] = iq_aux 
 
-            dbs_qbz = Dataset(path+'/ndb.em1s_fragment_%d'%iq_aux,mode='w',format='NETCDF4') 
+            dbs_qbz = Dataset(path+'/%s_fragment_%d'%(self.filename,iq_aux),mode='w',format='NETCDF4') 
 
             # Dimensions
             for dim in ibz_dims: dbs_qbz.createDimension(dim.name,dim.size)
@@ -397,8 +414,8 @@ class YamboEm1sRotate():
             # self.X follows the convention of YamboStaticScreeningDB (X = A.T, A being the content of the
             # variable X_Q_n, with dimensions (freq, G', G, 2)): the transpose must be written back,
             # otherwise the database contains X(G2,G1) instead of X(G1,G2)
-            re, im = [self.X[iq_bz].T.real, self.X[iq_bz].T.imag]
-            dbs_qbz['X_Q_%d'%iq_aux][:] = np.stack((re,im),axis=2)
+            XT = np.swapaxes(self.Xw[:,iq_bz],1,2)
+            dbs_qbz['X_Q_%d'%iq_aux][:] = np.stack((XT.real,XT.imag),axis=3)
 
             dbs_qbz.close()
 

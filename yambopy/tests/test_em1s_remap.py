@@ -278,6 +278,7 @@ LUMEN_RUNS = [
     ('/home/attacc/SCRATCH/remap_test/uc/si.save', 'em1s_uc_nb100', True),     # Td + time reversal
     ('/home/attacc/SCRATCH/remap_test/ucns/si.save', 'em1s', True),            # Oh with fractional translations
     ('/home/attacc/SCRATCH/remap_test2/uc/bn.save', 'em1s_uc_b18', False),     # hBN bulk, translation c/2: sign irrelevant
+    ('/home/attacc/SCRATCH/remap_test4/uc/gaas.save', 'em1s_uc', False),       # GaAs with spin-orbit coupling
 ]
 
 
@@ -342,30 +343,48 @@ def test_pp_matches_lumen_pp_rotation():
 # em1s_rotate: the databases written must have the same layout as the ones of Yambo (X(G1,G2) not X(G2,G1)),
 # compared with the full-BZ screening of lumen_pp (RmAllSymm). Data: tutorial scripts (Si Td+TR, hBN without inversion)
 # ---------------------------------------------------------------------------
-ROTATE_RUNS = [
-    ('/home/attacc/SCRATCH/remap_test/uc/si.save', 'em1s_uc_nb100'),
-    ('/home/attacc/SCRATCH/remap_test3/bn.save', 'em1s_uc'),
+_S1, _S3, _S4 = ('/home/attacc/SCRATCH/remap_test/uc', '/home/attacc/SCRATCH/remap_test3', '/home/attacc/SCRATCH/remap_test4')
+ROTATE_RUNS = [   # (SAVE, folder with the database, SAVE of lumen_pp, folder of lumen_pp, name)
+    (_S1 + '/si.save/SAVE', _S1 + '/si.save/em1s_uc_nb100', _S1 + '/si.save/FixSymm/SAVE', _S1 + '/si.save/FixSymm/fix', 'ndb.em1s'),
+    (_S3 + '/bn.save/SAVE', _S3 + '/bn.save/em1s_uc', _S3 + '/bn.save/FixSymm/SAVE', _S3 + '/bn.save/FixSymm/fix', 'ndb.em1s'),
+    (_S4 + '/uc/gaas.save/SAVE', _S4 + '/uc/gaas.save/em1s_uc', _S4 + '/uc/gaas.save/FixSymm/SAVE', _S4 + '/uc/gaas.save/FixSymm/fix', 'ndb.em1s'),
+    (_S1 + '/si.save/SAVE', _S1 + '/ppfix/pp_uc', _S1 + '/ppfix/FixSymm/SAVE', _S1 + '/ppfix/FixSymm/fixpp', 'ndb.pp'),
+    (_S4 + '/uc/gaas.save/SAVE', _S4 + '/uc/gaas.save/pp_uc', _S4 + '/uc/ppfix/FixSymm/SAVE', _S4 + '/uc/ppfix/FixSymm/fixpp', 'ndb.pp'),
 ]
 
 
-@pytest.mark.parametrize('base,em1s', ROTATE_RUNS)
-def test_em1s_rotate_writes_yambo_layout(base, em1s, tmp_path):
+@pytest.mark.parametrize('save,em1s,fsave,fdb,name', ROTATE_RUNS)
+def test_em1s_rotate_writes_yambo_layout(save, em1s, fsave, fdb, name, tmp_path):
     from netCDF4 import Dataset
     from yambopy.dbs.em1sdb import YamboStaticScreeningDB
     from yambopy.em1s.em1s_rotate import YamboEm1sRotate
-    if not os.path.isfile(os.path.join(base, 'FixSymm', 'fix', 'ndb.em1s')):
+    if not os.path.isfile(os.path.join(fdb, name)):
         pytest.skip("lumen_pp reference data not available")
-    y = YamboStaticScreeningDB(save=base + '/SAVE', em1s=os.path.join(base, em1s))
+    y = YamboStaticScreeningDB(save=save, em1s=em1s)
     out = str(tmp_path / 'rot')
-    r = YamboEm1sRotate(y, save_path=base + '/SAVE', path_output_DBs=out)
-    f = YamboStaticScreeningDB(save=base + '/FixSymm/SAVE', em1s=base + '/FixSymm/fix')
+    r = YamboEm1sRotate(y, save_path=save, path_output_DBs=out)
+    assert r.Xw.shape[0] == (2 if name == 'ndb.pp' else 1)
+    f = YamboStaticScreeningDB(save=fsave, em1s=fdb)
     qb = np.array(f.car_qpoints)
-    raw = lambda p, n: np.array(Dataset(p + '/ndb.em1s_fragment_%d' % n)['X_Q_%d' % n][:])
+    raw = lambda p, n: np.array(Dataset(p + '/%s_fragment_%d' % (name, n))['X_Q_%d' % n][:])
     dev = devT = 0.
     for i, q in enumerate(np.array(r.qpoints)):
         j = np.linalg.norm(qb - q, axis=1).argmin()
-        ref = raw(base + '/FixSymm/fix', j + 1)
+        ref = raw(fdb, j + 1)
         assert np.abs(r.X[i] - f.X[j]).max() < 1e-3                    # in memory (reader convention)
-        dev = max(dev, np.abs(raw(out, i + 1) - ref).max())            # as written on disk
+        dev = max(dev, np.abs(raw(out, i + 1) - ref).max())            # as written on disk, all the frequencies
         devT = max(devT, np.abs(raw(out, i + 1) - np.swapaxes(ref, 1, 2)).max())
     assert dev < 1e-3 and devT > 10*dev
+
+
+def test_saveDBS_roundtrip(tmp_path):
+    """YamboStaticScreeningDB.saveDBS writes the layout that its own reader (and yambo) expects"""
+    from yambopy.dbs.em1sdb import YamboStaticScreeningDB
+    base = _S1 + '/si.save'
+    if not os.path.isdir(base + '/em1s_uc_nb100'): pytest.skip("data not available")
+    y = YamboStaticScreeningDB(save=base + '/SAVE', em1s=base + '/em1s_uc_nb100')
+    y.X = y.X.copy()
+    y.X[3] = y.X[3].T                                # make sure that a transposition error is visible
+    y.saveDBS(str(tmp_path / 'out'))
+    z = YamboStaticScreeningDB(save=base + '/SAVE', em1s=str(tmp_path / 'out'))
+    assert np.abs(z.X - y.X).max() == 0.
