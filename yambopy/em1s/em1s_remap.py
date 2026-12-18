@@ -591,6 +591,9 @@ class YamboEm1sRemap:
         print("        => the first %d G-vectors of the supercell are exactly remapped for all q" % self.ng_ok)
         if self.ng_ok < ng:
             print("           Use NGsBlk <= %d RL in the supercell calculation or enlarge it in the unit-cell calculation." % self.ng_ok)
+            # same information as NGsBlkXs in Ry: the first non-remapped vector has kinetic energy |G|^2 [Ry]
+            ry = (2.*np.pi*np.linalg.norm(self.sc_g[self.ng_ok]))**2
+            print("           (i.e. NGsBlkXs < %.2f Ry: the first non-remapped G-vector has |G|^2 = %.2f Ry)" % (ry, ry))
         if n1:
             print("           Missing classes: use a unit-cell q-grid commensurate with the supercell one.")
 
