@@ -326,7 +326,7 @@ class PwXML():
         if path_kpoints:
             if isinstance(path_kpoints,Path):
                 path_kpoints = path_kpoints.get_indexes()
-                path_ticks, path_labels = list(zip(*path_kpoints))
+            path_ticks, path_labels = list(zip(*path_kpoints))
             ax.set_xticks( path_ticks )
             ax.set_xticklabels( path_labels )
         ax.set_ylabel('E (eV)')
@@ -352,7 +352,7 @@ class PwXML():
            eigen1 = np.array(self.eigen1)
 
            for ib in range(self.nbands_up):
-               ax.plot(kpoints_dists,eigen1[:,ib]                + y_offset, '%s-'%color, lw=lw, zorder=1,label='spin-up') # spin-up 
+               ax.plot(kpoints_dists,eigen1[:,ib]                + y_offset, color=color, ls='-', lw=lw, zorder=1,label='spin-up') # spin-up 
                ax.plot(kpoints_dists,eigen1[:,ib+self.nbands_up] + y_offset, 'b-', lw=lw, zorder=1,label='spin-down') # spin-down
 
            import matplotlib.pyplot as plt
@@ -373,7 +373,7 @@ class PwXML():
 
      
     #def plot_eigen_spin_ax(self,ax,path_kpoints=[],xlim=(),ylim=(),spin_proj=None):
-    def plot_eigen_spin_ax(self,ax,path_kpoints=[],xlim=(),ylim=(),spin_proj=False,spin_folder='.'):
+    def plot_eigen_spin_ax(self,ax,path_kpoints=[],xlim=(),ylim=(),spin_proj=False,spin_folder='.',spin_prefix='bands'):
         #
         # Careful with variable path. I am substituting vy path_kpoints
         # To be done in all the code (and in the tutorials)
@@ -382,15 +382,21 @@ class PwXML():
         #
         
         import matplotlib.pyplot as plt
-        self.spin_proj = np.array(spin_proj) if spin_proj is not None else None 
 
-        if spin_proj == True:
-           self.spin_projection(spin_dir=3,folder=spin_folder,prefix='bands')
+        # spin_proj=True: read the projections written by bands.x (<spin_folder>/<spin_prefix>.out.3)
+        # otherwise an array [nkpoints,nbands] with the spin projections can be given
+        if spin_proj is True:
+           self.spin_projection(spin_dir=3,folder=spin_folder,prefix=spin_prefix)
+           spin_values = self.spin_3
+        elif spin_proj is not None and spin_proj is not False:
+           spin_values = np.array(spin_proj)
+        else:
+           raise ValueError("plot_eigen_spin_ax needs spin_proj=True or an array [nkpoints,nbands] with the spin projections")
 
         if path_kpoints:
             if isinstance(path_kpoints,Path):
                 path_kpoints = path_kpoints.get_indexes()
-                path_ticks, path_labels = list(zip(*path_kpoints))
+            path_ticks, path_labels = list(zip(*path_kpoints))
             ax.set_xticks( path_ticks )
             ax.set_xticklabels( path_labels )
         ax.set_ylabel('E (eV)')
@@ -417,7 +423,7 @@ class PwXML():
             x = kpoints_dists
             y = eigen1[:,ib] - self.fermi
 
-            color_spin = self.spin_proj[:,ib] + 0.5 # I renormalize 0 => down; 1 => up
+            color_spin = spin_values[:,ib] + 0.5 # I renormalize 0 => down; 1 => up
             ax.scatter(x,y,s=100,c=color_spin,cmap=color_map,vmin=0.0,vmax=1.0,edgecolors='none')
        
         #plot spin-polarized bands: TO BE DONE
@@ -483,7 +489,7 @@ class PwXML():
         import matplotlib.pyplot as plt
         fig = plt.figure()
         ax = fig.add_subplot(1,1,1)
-        self.plot_eigen_ax(ax,path_kpoints=path_kpoints)
+        self.plot_eigen_ax(ax,path_kpoints=path_kpoints,xlim=xlim,ylim=ylim)
         return fig
 
     def write_eigen(self,fmt='gnuplot'):
@@ -505,24 +511,32 @@ class PwXML():
         lsigma(i) = .true.
         By default I set the spin direction z ==3
 
+        The file <folder>/<prefix>.out.<spin_dir> contains a header line and, for each k-point,
+        one line with the k-point followed by the nbnd values written 10 per line.
+        The values are <sigma>/2 (between -0.5 and 0.5).
+        The result is stored in self.spin_3 with shape [nkpoints,nbands].
         """
-        if spin_dir ==3:  
-        #data_eigen  = open('%s/%s.out'  % (folder,prefix),'r').readlines()
-           data_spin_3 = open('%s/%s.out.3'% (folder,prefix),'r').readlines()
-           
-           # check consistency file from bands.x and xml file
-           nband = int(findall(r"[-+]?\d*\.\d+|\d+", data_spin_3[0].strip().split()[2]  )[0])
-           nk    = int(data_spin_3[0].strip().split()[-2])
-           nline = int(nband/10)
-           if nband < 10: print("Error, uses only nband => 10 and multiple of 10")
-           if self.nbands != nband or self.nkpoints != nk: print("Warning: Dimensions are different!")
+        if spin_dir != 3:
+            raise NotImplementedError("Only spin_dir=3 is implemented")
 
-           self.spin_3 = zeros([self.nkpoints,self.nbands])
+        with open('%s/%s.out.3'% (folder,prefix),'r') as f:
+            lines = [l for l in f.readlines() if l.strip()]
 
+        # check consistency file from bands.x and xml file
+        nband = int(findall(r"[-+]?\d*\.\d+|\d+", lines[0].strip().split()[2]  )[0])
+        nk    = int(lines[0].strip().split()[-2])
+        if self.nbands != nband or self.nkpoints != nk:
+            raise ValueError("Dimensions in %s/%s.out.3 (nk=%d, nbnd=%d) are different from the xml file (nk=%d, nbands=%d)"
+                             %(folder,prefix,nk,nband,self.nkpoints,self.nbands))
+        nline = -(-nband//10)  # lines of (at most) 10 values for each k-point
+        if len(lines) != 1+nk*(1+nline):
+            raise ValueError("Unexpected number of lines in %s/%s.out.3: found %d, expected %d"%(folder,prefix,len(lines),1+nk*(1+nline)))
+
+        self.spin_3 = zeros([self.nkpoints,self.nbands])
         for ik in range(self.nkpoints):
-            for ib in range(nline):
-                ib1, ib2, ib3 = int(ib*10), int((ib+1)*10), int(ik*(nband/10+1)+2+ib)
-                self.spin_3[ik,ib1:ib2] = list( map(float,data_spin_3[ib3].split()))
+            start = 1+ik*(1+nline)+1  # skip header and k-point line
+            values = [float(x) for line in lines[start:start+nline] for x in line.split()]
+            self.spin_3[ik,:] = values
 
     def read_symmetries(self):
         """

@@ -58,7 +58,7 @@ class YamboElectronsDB():
         """
         path_filename = os.path.join(folder,filename)
         try:    database = Dataset(path_filename)
-        except: raise IOError("Error opening file {path_filename} in YamboElectronsDB")
+        except: raise IOError(f"Error opening file {path_filename} in YamboElectronsDB")
 
         with Dataset(path_filename) as database:
             

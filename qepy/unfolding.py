@@ -11,6 +11,7 @@
 #
 from qepy import *
 import numpy as np
+from numpy import array, zeros, arange, dot
 from sys import stdout
 import h5py
 
@@ -135,7 +136,7 @@ class Unfolding():
                    w = h*self.rcell_sc[:][0] + k*self.rcell_sc[:][1] + l*self.rcell_sc[:][2]
                    w = dot(self.rot,w)
                    w = np.around(w, decimals = n_decs) + array([0,0,0])
-                   w = format_string % (abs(w[0]), abs(w[1]), abs(w[2]))
+                   w = format_string % (w[0], w[1], w[2])
                    g_sc[w] = ig
                    
                # To check in the following loop if the k-point of the super cell is found in the primitive cell    
@@ -148,14 +149,15 @@ class Unfolding():
                    h,k,l = mill_pc[ig,0], mill_pc[ig,1], mill_pc[ig,2]
                    w = h*self.rcell_pc[:][0] + k*self.rcell_pc[:][1] + l*self.rcell_pc[:][2]
                    w = np.around(w, decimals = n_decs) + array([0,0,0])
-                   w = format_string % (abs(w[0]), abs(w[1]), abs(w[2]))
+                   w = format_string % (w[0], w[1], w[2])
 
                    # Checking if the k-point in the supercell is found in the primitive cell,
                    # if missing, the projection will be wrong.
                    try:
                        g_contain[ig] = g_sc[w]
                    except KeyError:
-                       print("Missing k-point %d" % ig)
+                       raise Exception("Plane wave %d (Miller indices %d %d %d) of the primitive cell is missing in the supercell: "
+                                       "check that both calculations use the same ecutwfc and the same cell orientation (see sc_rotated)" % (ig,h,k,l))
            
 
                # Condition to read the eigenvectors for nspin = 1 or nspin = 4 in QE (To implement spin == col, i.e., nspin = 2 in QE)
@@ -173,12 +175,6 @@ class Unfolding():
                       eivec_complex = [complex(eivec[i], eivec[i+1]) for i in range(0, len(eivec), 2)]
 
                       eivecs.append(eivec_complex)
-                        
-                      # Defining specifically ib == 0 since it presents one component instead of two as the rest of values
-                      if ib==0:
-                         x = 0.0
-                         for ig in range(self.ng_sc):
-                             x += eivecs[-1][ig]*eivecs[-1][ig].conjugate()
  
                # Condition to compute the projections for nspin = 1 or spin = 4 in QE (To implement spin == col, i.e., nspin = 2 in QE)
                if spin == "none" or spin == "noncol":
@@ -199,9 +195,9 @@ class Unfolding():
                       else:
 
                          self.projection[ik,ib] = abs(x)
-               
-               # Saving the data to avoid recomputing the projections twice
-               np.save('projections',self.projection)
+
+           # Saving the data to avoid recomputing the projections twice
+           np.save('projections',self.projection)
 
 
         # Loading the projections when already computed
@@ -215,7 +211,7 @@ class Unfolding():
 
            except FileNotFoundError:
 
-              print(f"Error: the file projections.npy does not exits")
+              print(f"Error: the file projections.npy does not exist")
               raise
 
         return print("=== Projections calculated successfully ===")
