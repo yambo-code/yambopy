@@ -30,6 +30,14 @@ For every supercell momentum p = q+g we therefore
   2. copy  X_SC(q)_{g,g'} = X_UC(Q)_{G,G'}  for all (g,g') in the same class Q,
      and put zero between different classes.
 
+Notation (the one of the old fold_static_screen.py)
+---------------------------------------------------
+    Q, G    unit-cell (UC) q-point of the full BZ and reciprocal-lattice vector
+    q, g    supercell (SC) q-point and reciprocal-lattice vector
+    g_Q     = Q - q, a reciprocal vector of the supercell (it is the g of the SC list that fixes the class of Q)
+    q+g = Q+G   <=>   g = G + g_Q           X_{g,g'}(q) = X_{G,G'}(Q)
+    UcX, X  screening of the unit cell / remapped screening (the one written in the supercell basis)
+
 Nothing requires q = Gamma: any supercell q-point (including the folded
 "kappa" points of the supercell Brillouin zone) is allowed, as long as the
 corresponding Q classes are present in the unit-cell calculation.
@@ -269,10 +277,10 @@ class ScreeningRemapper:
         points store all the (iq_ibz, isym) that generate it.
         """
         nq, ns = len(self.q_ibz), len(self.sym)
-        red = np.zeros((nq, ns, 3))
+        Q_red = np.zeros((nq, ns, 3))
         for iq, q in enumerate(self.q_ibz):
-            red[iq] = self.to_red(self.sym @ q)
-        keys = _class_keys(red)                          # (nq,ns)
+            Q_red[iq] = self.to_red(self.sym @ q)          # Q = R q_ibz (reduced)
+        keys = _class_keys(Q_red)                        # (nq,ns)
         self.table = {}
         for iq in range(nq):
             for isym in range(ns):
@@ -297,17 +305,17 @@ class ScreeningRemapper:
 
     def _block(self, iq, isym, P, invert=True):
         Pt = P @ self.symm1[isym].T                       # M^-1 p
-        gred = self.to_red(Pt - self.q_ibz[iq])
-        gint = np.rint(gred).astype(np.int64)
-        good = np.abs(gred - gint).max(axis=1) < 10*self.tol
-        idx = np.full(len(P), -1, dtype=np.int64)
-        if good.any(): idx[good] = self._glook.find(gint[good])
-        ok = idx >= 0
+        G_red = self.to_red(Pt - self.q_ibz[iq])          # G = M^-1 p - q_ibz  (reduced, unit-cell reciprocal basis)
+        G_int = np.rint(G_red).astype(np.int64)
+        good = np.abs(G_red - G_int).max(axis=1) < 10*self.tol
+        iG = np.full(len(P), -1, dtype=np.int64)          # index of G in the unit-cell G-list
+        if good.any(): iG[good] = self._glook.find(G_int[good])
+        ok = iG >= 0
         n = len(P)
         out = np.zeros((self.nw, n, n), dtype=self.X_ibz.dtype)
         if ok.any():
             sel = np.nonzero(ok)[0]
-            sub = self.X_ibz[:, iq][:, idx[sel][:, None], idx[sel][None, :]]
+            sub = self.X_ibz[:, iq][:, iG[sel][:, None], iG[sel][None, :]]
             if self.trev[isym]: sub = np.swapaxes(sub, -1, -2)       # reciprocity K(p,p') = K(-p',-p)
             if np.abs(self.tau[isym]).max() > 0:
                 f = np.exp(-2j*np.pi*(P[sel] @ self.tau[isym]))
@@ -320,7 +328,8 @@ class ScreeningRemapper:
     # -- full remapping for one supercell q
     def remap_q(self, q, g_sc):
         """
-        Screening X_{g,g'}(q) of the supercell for the momentum q and the list g_sc.
+        Screening X_{g,g'}(q) of the supercell for the momentum q and the list g_sc (the g of the supercell).
+        For every g the unit-cell class of Q is found from p = q+g = Q+G, and X_{g,g'}(q) = X_{G,G'}(Q).
 
         Returns
           X       (ng,ng) remapped screening ((nw,ng,ng) if X_ibz has a frequency axis)
@@ -329,7 +338,7 @@ class ScreeningRemapper:
         """
         g_sc = np.asarray(g_sc, dtype=float)
         ng = len(g_sc)
-        P = np.asarray(q, dtype=float)[None, :] + g_sc
+        P = np.asarray(q, dtype=float)[None, :] + g_sc    # p = q+g = Q+G
         keys = _class_keys(self.to_red(P))
         pos = np.searchsorted(self._tkeys, keys)
         pos[pos >= len(self._tkeys)] = len(self._tkeys) - 1
@@ -478,6 +487,11 @@ class YamboEm1sRemap:
                          block (use it to compare with a reference supercell calculation).
     - verbose
 
+    :: Notation (as in the old fold_static_screen.py): Q, G = unit cell, q, g = supercell, g_Q = Q - q.
+       The old names are available as read-only aliases: Qpts, qpts, Gvectors, gvectors, NQpts, Nqpts,
+       NGvectors, Ngvectors, UcX (see the properties below).
+       Qpts are the IBZ q-points of the unit-cell database (the old script used those of the full BZ).
+
     :: Output (attributes)
     - X      (nq_sc, ng_sc, ng_sc) [(nw, nq_sc, ng_sc, ng_sc) for ndb.pp] remapped screening
     - status (nq_sc, ng_sc): 0 remapped, 1 Q missing in the unit-cell grid, 2 G outside unit-cell cutoff
@@ -547,6 +561,27 @@ class YamboEm1sRemap:
         self.X = None
         self.status = None
         self._engine = None
+
+    # ------------------------------------------------------------------
+    # names of the old fold_static_screen.py (read-only aliases of the attributes above)
+    @property
+    def Qpts(self):      return self.uc_q        # unit-cell Q points (IBZ of the unit-cell database), cartesian
+    @property
+    def qpts(self):      return self.sc_q        # supercell q points, cartesian
+    @property
+    def Gvectors(self):  return self.uc_g        # unit-cell G vectors, cartesian
+    @property
+    def gvectors(self):  return self.sc_g        # supercell g vectors, cartesian
+    @property
+    def NQpts(self):     return len(self.uc_q)
+    @property
+    def Nqpts(self):     return len(self.sc_q)
+    @property
+    def NGvectors(self): return len(self.uc_g)
+    @property
+    def Ngvectors(self): return len(self.sc_g)
+    @property
+    def UcX(self):       return self.uc_X        # unit-cell screening X_{G,G'}(Q) of the IBZ
 
     # ------------------------------------------------------------------
     def _get_engine(self):
