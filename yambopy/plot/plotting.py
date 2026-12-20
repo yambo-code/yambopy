@@ -52,8 +52,9 @@ def BZ_Wigner_Seitz(lattice,center=(0.,0.),orientation=np.radians(30),color='whi
     if lat_type[:3]=='Hex': return BZ_hexagon(lattice.rlat,center=center,orientation=orientation,color=color,linewidth=linewidth)
     if lat_type[:3]=='Ort': return BZ_rectangle(lattice.rlat,color=color,linewidth=linewidth)
 
-    print("[WARNING] Lattice type '%s' currently not supported for drawing BZ borders"%lat_type)
-    return NoPatch
+    if lat_type[:3]!='Hex' or lat_type[:3]!='Ort':
+        print("[WARNING] Lattice type %s currently not supported for drawing BZ borders")
+        return NoPatch
 
 def BZ_hexagon(rlat,center=(0.,0.),orientation=np.radians(30),color='white',linewidth=2):
     """

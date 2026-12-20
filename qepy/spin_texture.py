@@ -30,7 +30,7 @@ class Spin_texture():
  
         === Plot texture ===
         >> Spin_data = Spin_texture(prefix=db_prefix,path=db_path,folder_spin=db_folder_spin,prefix_spin=db_prefix_spin)
-        >> Spin_data.plot_spin_texture(ax,limfactor=0.6,mode="raw",nband=db_nband)
+        >> Spin_data.plot_spin_texture(ax,limfactor=0.8,mode="raw",nband=db_nband)
 
         Input:
         :: prefix is the prefix of the QE directory
@@ -68,31 +68,30 @@ class Spin_texture():
         with open(filepath, 'r') as file:
             lines = file.readlines()
 
-        # Defining the structure to read the data properly: header, then for each k-point
-        # one line with the k-point and the nbnd values written 10 per line
-        lines = [l for l in lines if l.strip()]
+        # Defining the structure to read the data properly
         nband = int(findall(r"[-+]?\d*\.\d+|\d+", lines[0].strip().split()[2])[0])
         nk = int(lines[0].strip().split()[-2])
-        nline = -(-nband // 10)
+        nline = nband // 10
 
-        # Consistency checks between the bands.x file and the xml file
+        # Warnings
+        if nband < 10 or nband % 10 != 0:
+            raise ValueError("Error: nband must be >= 10 and a multiple of 10.")
         if self.nbands != nband or self.nkpoints != nk:
-            raise ValueError(f"Dimensions in {filepath} (nk={nk}, nbnd={nband}) are different from the xml file "
-                             f"(nk={self.nkpoints}, nbands={self.nbands})")
-        if len(lines) != 1 + nk * (1 + nline):
-            raise ValueError(f"Unexpected number of lines in {filepath}: found {len(lines)}, expected {1 + nk * (1 + nline)}")
+            print("Error: Dimensions are inconsistent!")
 
         # Definition of spin array
         spin = np.zeros((self.nkpoints, self.nbands))
 
         # Reading spin values and saving them in IBZ repetition
         for ik in range(self.nkpoints):
-            start = 1 + ik * (1 + nline) + 1  # skip header and k-point line
-            spin[ik, :] = [float(x) for line in lines[start:start + nline] for x in line.split()]
+            for ib in range(nline):
+                ib1, ib2 = int(ib * 10), int((ib + 1) * 10)
+                line_idx = int(ik * (nline + 1) + 2 + ib)
+                spin[ik, ib1:ib2] = list(map(float, lines[line_idx].split()))
 
         return spin 
 
-    def plot_spin_texture(self, ax, limfactor=0.6, mode="raw", nband=1, **kwargs):
+    def plot_spin_texture(self, ax, limfactor=0.8, mode="raw", nband=1, **kwargs):
 
         print("=== Plotting spin texture ===")
 
@@ -124,7 +123,7 @@ class Spin_texture():
             xi = yi = np.linspace(-lim, lim, npts)
             zi = np.array([[rbfi(x, y) for x in xi] for y in yi])
             ax.imshow(zi, interpolation=kwargs.get('interp_method', 'bicubic'),
-                      extent=[-lim, lim, -lim, lim], cmap='seismic', origin='lower')
+                      extent=[-lim, lim, -lim, lim], cmap='seismic')
 
         elif mode == "arrow":
 
@@ -136,7 +135,7 @@ class Spin_texture():
             self.spin_x, self.spin_y = self.spin_projection[1][kmesh_idx], self.spin_projection[2][kmesh_idx]
 
             ax.quiver(self.x, self.y, self.spin_x[:, nband], self.spin_y[:, nband],
-                      self.spin_z[:, nband], cmap='seismic', scale=kwargs.get('scale', 20))
+                      self.spin_z[:, nband], cmap='seismic', scale=20)
 
         else:
             raise ValueError("Invalid mode. Choose 'raw', 'interpolated', or 'arrow'.")
@@ -145,7 +144,7 @@ class Spin_texture():
         ax.set_title(f"Spin texture - band = {nband}")
         ax.set_xlim(-lim, lim)
         ax.set_ylim(-lim, lim)
-        ax.set_xlabel("k$_{x}$ (2$\\pi$/alat)")
-        ax.set_ylabel("k$_{y}$ (2$\\pi$/alat)")
+        ax.set_xlabel("k$_{x}$ (bohr$^{-1}$)")
+        ax.set_ylabel("k$_{y}$ (bohr$^{-1}$)")
 
         print("=== Spin texture plotted successfully ===")

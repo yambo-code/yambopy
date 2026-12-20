@@ -187,7 +187,7 @@ class YamboQPDB():
         app('direct qp gap:  {}'.format(direct_qp_gap))
 
         scissor_list = [shift,cslope,vslope]
-        app('\nscissor list (shift,c,v) [eV,adim,adim]: {}'.format(scissor_list))
+        app('\vscissor list (shift,c,v) [eV,adim,adim]: {}'.format(scissor_list))
         if verbose: print("\n".join(lines))
         return shift,cslope,vslope,cintercept,vintercept
 
@@ -346,7 +346,9 @@ class YamboQPDB():
                eigens_dw = self.eigenvalues_qp[np.newaxis,:,:,1]
                print('GW eigenvalues are sorted in ascending energy')
                #sorting
-               eigens_up, eigens_dw = np.sort(eigens_up,axis=-1), np.sort(eigens_dw,axis=-1)
+               aux_up, aux_dw = eigens_up, eigens_dw
+               for ik in range(self.nkpoints):
+                   eigens_up[0,ik,:], eigens_dw[0,ik,:] = sorted(aux_up[0,ik,:]), sorted(aux_dw[0,ik,:])
                #end sorting
 
                skw_up = SkwInterpolator(lpratio,kpoints,eigens_up,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
@@ -363,7 +365,9 @@ class YamboQPDB():
                print('No spin-polarized bands DFT')
                eigens  = self.eigenvalues_qp[np.newaxis,:]
                #sorting
-               eigens = np.sort(eigens,axis=-1)
+               aux = eigens
+               for ik in range(self.nkpoints):
+                   eigens[0,ik,:] = sorted(aux[0,ik,:])
                #end sorting
                skw = SkwInterpolator(lpratio,kpoints,eigens,fermie,nelect,cell,symrel,trev_for_interp,verbose=verbose)
                #kpoints_path = path.get_klist()[:,:3]

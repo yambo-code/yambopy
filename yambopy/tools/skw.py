@@ -91,8 +91,6 @@ class SkwInterpolator():
             print("Found", self.ptg_nsym, "symmetries in point group")
 
         # Find nrwant star points.
-        if int(lpratio) != lpratio:
-            raise ValueError("lpratio must be an integer but got %s" % lpratio)
         self.lpratio = lpratio = int(lpratio)
         if lpratio <= 1:
             raise ValueError("lpratio must be > 1 but got %s" % lpratio)
@@ -108,11 +106,11 @@ class SkwInterpolator():
             if ok:
                 break
             else:
-                if self.verbose: print("rmax: ", rmax," was not large enough to find", nrwant, "R-star points.")
+                print("rmax: ", rmax," was not large enough to find", nrwant, "R-star points.")
                 rmax *= 2
-                if self.verbose: print("Will try again with enlarged rmax:", rmax)
+                print("Will try again with enlarged rmax:", rmax)
 
-        if self.verbose: print("Using:", self.nr, "star-functions. nstars/nk:", self.nr / self.nkpt)
+        print("Using:", self.nr, "star-functions. nstars/nk:", self.nr / self.nkpt)
 
         # Compute (inverse) roughness function.
         c1, c2 = 0.25, 0.25
@@ -206,8 +204,7 @@ class SkwInterpolator():
             raise RuntimeError("Interpolation went bananas! mae = %s" % mae)
 
         warn = mae > 10.0
-        if self.verbose or warn:
-            cprint("FIT vs input data: Mean Absolute Error= %.3e (meV)" % mae, color="red" if warn else "green")
+        cprint("FIT vs input data: Mean Absolute Error= %.3e (meV)" % mae, color="red" if warn else "green")
         if warn:
             # Issue warning if error too large.
             cprint("Large error in SKW interpolation!", "red")

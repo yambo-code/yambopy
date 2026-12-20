@@ -163,12 +163,9 @@ class YambopyBandStructure():
 
     def set_ax_lim(self,ax,fermie=0,ylim=None,xlim=None):
         if xlim is None: xlim = self.xlim
-        # ylim is given in absolute energies and shifted here by fermie (the default range of the property
-        # self.ylim is already shifted by self.fermie, so it must not be used here)
-        if ylim is None:
-            ylim = self._ylim if self._ylim is not None else (np.min(self.bands),np.max(self.bands))
+        if ylim is None: ylim = self.ylim
         ax.set_xlim(xlim[0],xlim[1])
-        ax.set_ylim(ylim[0]-fermie,ylim[1]-fermie)
+        ax.set_ylim(ylim[0]-self.fermie,ylim[1]-self.fermie)
 
     @property
     def distances(self):

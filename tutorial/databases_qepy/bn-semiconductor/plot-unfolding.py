@@ -1,6 +1,6 @@
 import numpy as np
 import matplotlib.pyplot as plt
-from qepy import Path,PwXML,Unfolding
+from qepy Path,PwXML,Unfolding
 
 # Matplotlib options
 fig = plt.figure(figsize=(7,5))
@@ -12,12 +12,12 @@ npoints = 30
 path_kpoints_pc = Path([ [[0.0,  0.5, 0.0],'M'],
                          [[0.0,  0.0, 0.0],'G'],
                          [[1.0/3.0,  1.0/3.0, 0.0],'K'],
-                         [[0.0,  0.5, 0.0],'M']], [int(npoints),int(npoints),int(npoints)])
+                         [[0.0,  0.5, 0.0],'G']], [int(npoints),int(npoints),int(npoints)])
 
 path_kpoints_sc = Path([ [[0.0,  1.0, 0.0],'M'],
                          [[0.0,  0.0, 0.0],'G'],
                          [[2.0/3.0,  2.0/3.0, 0.0],'K'],
-                         [[0.0,  1.0, 0.0],'M']], [int(npoints),int(npoints),int(npoints)])
+                         [[0.0,  1.0, 0.0],'G']], [int(npoints),int(npoints),int(npoints)])
 
 # Prefix and path to read data
 prefix_pc = 'BN_pc'

@@ -387,9 +387,7 @@ class YamboDipolesDB():
 
         if plt_show: plt.show()
         else: print("Plot ready.\nYou can customise adding savefig, title, labels, text, show, etc...")
-
-        return self.fig
-
+        
     def ip_eps2(self,electrons,mode='imag',ntot_dip=-1,nspin=-1,GWshift=0.,broad=0.1,broadtype='l',nbnds=[-1,-1],emin=0.,emax=10.,esteps=500,res_k=False,system_2D=False):
         """
         Compute independent-particle absorption [interband transitions]
@@ -462,8 +460,7 @@ class YamboDipolesDB():
             eiv = eiv[:,:,:ntot_dip]
             nc=ntot_dip-nv
 
-        #Check bands to include in the calculation (work on a copy: the default argument must not be modified)
-        nbnds = list(nbnds)
+        #Check bands to include in the calculation
         if nbnds[0]<0: nbnds[0]=nv
         if nbnds[1]<0: nbnds[1]=nc
         iv = nv-nbnds[0] #first valence

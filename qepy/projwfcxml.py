@@ -242,10 +242,11 @@ class ProjwfcXML(object):
               for ib in range(bandmin,bandmax):
                   eig1 = self.eigen1[:,ib] + y_offset
                   eig2 = self.eigen2[:,ib] + y_offset
-                  # with size_projection=True size is an array [nkpoints,nbands]
-                  s_ib = size[:,ib] if size_projection==True else size
-                  cax = ax.scatter(kpoints_dists,eig1,s=s_ib,c=w_rel1[:,ib],cmap=color_map,vmin=0,vmax=1,edgecolors='none',label=label_1,rasterized=True,zorder=2,marker=marker)
-                  cax2= ax.scatter(kpoints_dists,eig2,s=s_ib,c=w_rel2[:,ib],cmap=color_map2,vmin=0,vmax=1,edgecolors='none',label=label_1,rasterized=True,zorder=2,marker=marker)
+                  if size_projection==True:
+                     cax = ax.scatter(kpoints_dists,eig,s=size[:,ib],c=w_rel[:,ib],cmap=color_map,vmin=0,vmax=1,edgecolors='none',label=label_1,rasterized=True,zorder=2,marker=marker)
+                  else:
+                     cax = ax.scatter(kpoints_dists,eig1,s=size,c=w_rel1[:,ib],cmap=color_map,vmin=0,vmax=1,edgecolors='none',label=label_1,rasterized=True,zorder=2,marker=marker)
+                     cax2= ax.scatter(kpoints_dists,eig2,s=size,c=w_rel2[:,ib],cmap=color_map2,vmin=0,vmax=1,edgecolors='none',label=label_1,rasterized=True,zorder=2,marker=marker)
 
         # Plot bands with changing size and a fixed color
         else:
@@ -265,7 +266,7 @@ class ProjwfcXML(object):
                      lab1, lab2 = ['_'+label_1,'_'+label_2]
                      if ib==ib_max1: lab1 = label_1
                      if ib==ib_max2: lab2 = label_2
-                     eig1, eig2 = self.eigen1[:,ib] + y_offset, self.eigen2[:,ib] + y_offset
+                     eig1, eig2 = self.eigen1[:,ib], self.eigen2[:,ib]
                      cax = ax.scatter(kpoints_dists,eig1,s=w_proj1[:,ib]*size,c=color  ,edgecolors='none',alpha=alpha,label=lab1,marker=marker)
                      cax2= ax.scatter(kpoints_dists,eig2,s=w_proj2[:,ib]*size,c=color_2,edgecolors='none',alpha=alpha,label=lab2,marker=marker)
 
@@ -448,6 +449,7 @@ class ProjwfcXML(object):
 
         # Spin polarized
         elif self.spin_components == 2:
+            print('return spin polarized projections')
            
             # Two independent spinors
             data_atomic_wfc = self.datafile_xml.findall("EIGENSTATES/PROJS/ATOMIC_WFC")
@@ -477,9 +479,18 @@ class ProjwfcXML(object):
        
     def shift_bands(self,qpcorrection,vb,cb):
         """
-        Not implemented (the previous version was not working): use add_scissor to apply a scissor operator.
+        Shift band structure, e.g. to account for a G0W0 run.
+
+        The idea is to shift the bands by the qp corrections in order to use 
+        the weights from a projwfc calculation.
+
+        Note that the path used in QE must be the same as the one used in Yambo
+
+        - vb and cb allow for tuning the bands that are to be corrected
         """
-        raise NotImplementedError("shift_bands is not implemented, use add_scissor")
+
+        for ib in  range(self.nbands-vb,self.bands,self.nbands+cb): 
+            self.eigen[:,ib] = self.eigen[:,ib]+qpcorrection[:,ib]
  
     def add_scissor(self,n_val,scissor):
         """
@@ -493,12 +504,6 @@ class ProjwfcXML(object):
             """
             if len(bands.shape)>2: return bands[0] #Yambo spin-polarized case not supported
             else:                  return bands
-
-        if self.spin_components == 2:
-            raise NotImplementedError("add_scissor is not implemented for spin-polarized (nspin=2) calculations")
-
-        # Always start from the original bands: calling add_scissor twice does not apply the correction twice
-        if hasattr(self,'eigen0'): self.eigen = self.eigen0
 
         scissored_bands = np.zeros(self.eigen.shape)
 
