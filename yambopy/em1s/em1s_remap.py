@@ -3,7 +3,7 @@
 #
 # Copyright (C) 2024 The Yambo Team
 #
-# Authors: CA
+# Authors: MS FP CA
 #
 # This file is part of the yambopy project
 #
