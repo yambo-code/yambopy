@@ -11,6 +11,7 @@
 #
 from qepy import *
 import numpy as np
+from numpy import dot
 from sys import stdout
 import h5py
 
@@ -135,7 +136,7 @@ class Unfolding():
                    w = h*self.rcell_sc[:][0] + k*self.rcell_sc[:][1] + l*self.rcell_sc[:][2]
                    w = dot(self.rot,w)
                    w = np.around(w, decimals = n_decs) + array([0,0,0])
-                   w = format_string % (abs(w[0]), abs(w[1]), abs(w[2]))
+                   w = format_string % (w[0], w[1], w[2])
                    g_sc[w] = ig
                    
                # To check in the following loop if the k-point of the super cell is found in the primitive cell    
@@ -148,7 +149,7 @@ class Unfolding():
                    h,k,l = mill_pc[ig,0], mill_pc[ig,1], mill_pc[ig,2]
                    w = h*self.rcell_pc[:][0] + k*self.rcell_pc[:][1] + l*self.rcell_pc[:][2]
                    w = np.around(w, decimals = n_decs) + array([0,0,0])
-                   w = format_string % (abs(w[0]), abs(w[1]), abs(w[2]))
+                   w = format_string % (w[0], w[1], w[2])
 
                    # Checking if the k-point in the supercell is found in the primitive cell,
                    # if missing, the projection will be wrong.
