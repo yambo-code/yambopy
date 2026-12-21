@@ -133,7 +133,7 @@ class YamboStaticScreeningDB(object):
         os.mkdir(path)
 
         #copy all the files
-        oldpath = self.save
+        oldpath = self.em1s   # folder with the databases to be copied (not necessarily the one of ns.db1)
         filename = self.filename
         shutil.copyfile("%s/%s"%(oldpath,filename),"%s/%s"%(path,filename))
         for nq in range(self.nqpoints):
@@ -145,8 +145,16 @@ class YamboStaticScreeningDB(object):
         for nq in range(self.nqpoints):
             fname = "%s_fragment_%d"%(filename,nq+1)
             database = Dataset("%s/%s"%(path,fname),'r+')
-            database.variables['X_Q_%d'%(nq+1)][0,0,:] = X[nq].real
-            database.variables['X_Q_%d'%(nq+1)][0,1,:] = X[nq].imag
+            var = database.variables['X_Q_%d'%(nq+1)]
+            if var.ndim == 4 and var.shape[-1] == 2:
+                # current layout (freq,G',G,2): the reader gives X = A.T, so the transpose is stored.
+                # Only the first (static) frequency is replaced
+                var[0,:,:,0] = X[nq].T.real
+                var[0,:,:,1] = X[nq].T.imag
+            else:
+                # old layout (freq,2,G,G), read without transposition
+                var[0,0,:] = X[nq].real
+                var[0,1,:] = X[nq].imag
             database.close()
 
     def writeeps(self,filename='em1s.dat',ng1=0,ng2=0,volume=False):

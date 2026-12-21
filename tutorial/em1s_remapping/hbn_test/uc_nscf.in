@@ -1,0 +1,19 @@
+&control
+  calculation='nscf', prefix='bn', pseudo_dir='./', outdir='./', verbosity='high'
+/
+&system
+  ibrav=4, celldm(1)=4.716, celldm(3)=2.582, nat=4, ntyp=2, ecutwfc=30, nbnd=80
+/
+&electrons
+  conv_thr=1d-10, diago_full_acc=.true., diagonalization='cg'
+/
+ATOMIC_SPECIES
+ B 10.8 B.pz-vbc.UPF
+ N 14.0 N.pz-vbc.UPF
+ATOMIC_POSITIONS crystal
+ B  0.6666667  0.3333333  0.0
+ N -0.6666667 -0.3333333  0.0
+ B -0.6666667 -0.3333333  0.5
+ N  0.6666667  0.3333333  0.5
+K_POINTS automatic
+ 4 4 2 0 0 0

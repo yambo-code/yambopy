@@ -39,7 +39,8 @@ def find_inversion_type(n_atoms,atom_pos,syms):
                 if np.allclose(atom1,-atom2): break            
                 inv_type='trev' # If we get here, we don't have it
 
-    # Search for inversion symmetry index
+    # Search for inversion symmetry index (if -1 is not among the operations there is no TR doubling either)
+    inv_index = len(syms)
     for i_s,sym in enumerate(syms):
         if np.allclose(sym, -1.*np.identity(3)):
             inv_index = i_s
@@ -64,21 +65,26 @@ class YamboEm1sRotate():
     - verbose         -> [OPTIONAL] If True, prints a list of kpoints for QE calculation of nosym system
 
     :: Output
-    - numpy array with expanded static screening 
+    - numpy array with expanded static screening (X) and, for ndb.pp, of all the frequencies (Xw)
     - [OPTIONAL] ndb.em1s and ndb.em1s_fragment_* databases corresponding to the 
     full BZ.
     - [OPTIONAL] data file 'kpoints_bz.dat' containing expanded rlu kpoint coordinates in PW format
 
     """
 
-    def __init__(self,yem1s,save_path="SAVE",db1='ns.db1',path_output_DBs=None,verbose=0):
+    def __init__(self,yem1s,save_path="SAVE",db1='ns.db1',path_output_DBs=None,verbose=0,trans_sign=None,quiet=False):
 
         # Attributes imported from StaticScreeningDB    
         supported_cutoffs = ['none','slab z']
         self.cutoff       = yem1s.cutoff
 
-        if yem1s.filename != 'ndb.em1s': raise NotImplementedError("[ERROR] The screening rotation is only implemented for ndb.em1s.")
-        if yem1s.cutoff not in supported_cutoffs: raise NotImplementedError("[ERROR] The em1s rotation is not currently implemented for cutoff %s."%yem1s.cutoff)
+        if yem1s.filename not in ('ndb.em1s','ndb.pp'): raise NotImplementedError("[ERROR] The screening rotation is only implemented for ndb.em1s and ndb.pp.")
+        self.filename     = yem1s.filename
+        if yem1s.cutoff not in supported_cutoffs:
+            import warnings
+            warnings.warn("The em1s rotation has been tested only for the cutoffs %s, not for '%s'. The result is correct only if "
+                          "the cutoff geometry is invariant under all the symmetry operations of the crystal (e.g. no operation "
+                          "mixing the non-periodic direction with the periodic ones)."%(supported_cutoffs,yem1s.cutoff),stacklevel=2)
 
         self.rlat         = yem1s.rlat
         self.alat         = yem1s.alat
@@ -89,6 +95,9 @@ class YamboEm1sRotate():
         self.ngvectors    = yem1s.ngvectors
         self.X_ibz        = yem1s.X
         self.em1s_path    = yem1s.em1s
+        # all the frequencies: ndb.em1s has one (static), the plasmon-pole ndb.pp has two (omega=0 and omega=i*ppaE)
+        # Xw[iw,iq,G1,G2] follows the same convention of YamboStaticScreeningDB (X = A.T); X is the first frequency
+        self.Xw           = self.read_frequencies(yem1s)
 
         self.k_output     = 'kpoints_bz.dat'
 
@@ -101,19 +110,29 @@ class YamboEm1sRotate():
         if verbose: iku_kpoints_ibz = database.variables['K-POINTS'][:].T
         database.close()
         self.nsyms = len(self.sym_car)
+        self.quiet = quiet
+        say = (lambda *a: None) if quiet else print
 
-        print("=== Rotating em1s... ===")
-        print(" * Getting q-map...  ")
+        # Fractional translations (non-symmorphic crystals): tau[iS] in bohr, with the convention
+        # that the operation is r -> R r + tau (the sign stored by yambo is detected from the atomic positions)
+        from yambopy.em1s.em1s_remap import read_cell
+        cell = read_cell(save_path,db1=db1,trans_sign=trans_sign,verbose=False)
+        self.tau = cell['tau']
+        self.nonsym = cell['nonsym']
+        if len(self.tau) != self.nsyms: raise ValueError("[ERROR] number of translations different from number of symmetries")
+
+        say("=== Rotating em1s... ===")
+        say(" * Getting q-map...  ")
 
         # Obtain transformed qpoints q'=Sq in the full BZ
         self.qpoints, self.qpoints_indices, self.syms_indices, _ = self.expand_kpoints(self.qpoints_ibz,self.sym_car,self.rlat)
         self.nqpoints = len(self.qpoints)
 
-        print(" * Getting G-map ...  ")
+        say(" * Getting G-map ...  ")
         # Obtain transformed gvectors G'=S^{-1}G
         self.Sm1G_table = self.inverse_Gvector_table()
 
-        print(" * Getting new em1s... ")
+        say(" * Getting new em1s... ")
 
         # Spatial inversion or T-rev?
         # [WARNING] We assume one of the two is used!
@@ -124,15 +143,15 @@ class YamboEm1sRotate():
         self.rotate_em1s()
 
         if path_output_DBs is not None:
-            print(" * Saving databases... [Remember that you might have to change the serial number!]")
+            say(" * Saving databases... [Remember that you might have to change the serial number!]")
             self.outpath = path_output_DBs
             self.saveDBS()
-        else: print(" [!] Enter value for path_output_DBs to print expanded ndb.em1s")
+        elif not quiet: print(" [!] Enter value for path_output_DBs to print expanded ndb.em1s")
 
         # Print kpts for PW nosym run
         if verbose: self.print_kpts_PW_format(iku_kpoints_ibz,units='rlu')
 
-        print("===      Done.       ===")
+        say("===      Done.       ===")
 
     def expand_kpoints(self,kpoints,syms,rlat,atol=1e-6,verbose=0):
         """
@@ -175,6 +194,20 @@ class YamboEm1sRotate():
 
         return Sm1G_table
 
+    def read_frequencies(self,yem1s):
+        """
+        Read the screening for all the frequencies stored in the fragments (X_Q_n has dimensions (freq,G',G,2),
+        the convention of YamboStaticScreeningDB is X = A.T for each frequency)
+        """
+        Xw = None
+        for iq in range(self.nqpoints_ibz):
+            fname = '%s/%s_fragment_%d'%(self.em1s_path,self.filename,iq+1)
+            with Dataset(fname) as db:
+                A = np.array(db.variables['X_Q_%d'%(iq+1)][:])
+            if Xw is None: Xw = np.zeros((A.shape[0],self.nqpoints_ibz,self.ngvectors,self.ngvectors),dtype=np.complex64)
+            Xw[:,iq] = np.swapaxes(A[...,0]+1j*A[...,1],1,2)
+        return Xw
+
     def rotate_em1s(self):
         """
         Rotation of static screening
@@ -191,26 +224,37 @@ class YamboEm1sRotate():
 
         - time reversal is used (S->IS)
 
-            :math:  D_{g1,g2}(ISq) = [ D_{(IS)^-1g1,(IS)^-1g2}(q) ]^*
+            :math:  D_{g1,g2}(ISq) = D_{(IS)^-1g2,(IS)^-1g1}(q)
+
+          (reciprocity: transposed indices; it is the complex conjugate only if D is Hermitian)
+
+        - if the operation has a fractional translation tau (non-symmorphic crystals) the result is multiplied by
+
+            :math:  exp[-2 pi i (g1-g2).tau]
 
         """
-        X = np.zeros([self.nqpoints,self.ngvectors,self.ngvectors],dtype=np.complex64)
-        
+        nw = self.Xw.shape[0]
+        Xw = np.zeros([nw,self.nqpoints,self.ngvectors,self.ngvectors],dtype=np.complex64)
+
         for iq in range(self.nqpoints):
             iq_ibz = self.qpoints_indices[iq] # Index of untransformed q_ibz
             iS     = self.syms_indices[iq]    # Index of symmetry Sq=q_ibz
-            for ig1 in range(self.ngvectors):
-                Sm1_ig1 = self.Sm1G_table[ig1,iS] # index of G' such as G'=S-1G    
-                for ig2 in range(self.ngvectors):
-                    Sm1_ig2 = self.Sm1G_table[ig2,iS] 
-                    # No TR
-                    if self.inv_type=='spatial' or iS<self.inv_index:
-                        X[iq,ig1,ig2]=self.X_ibz[iq_ibz,Sm1_ig1,Sm1_ig2]
-                    # TR
-                    if self.inv_type=='trev' and iS>=self.inv_index:
-                        X[iq,ig1,ig2]=np.conj(self.X_ibz[iq_ibz,Sm1_ig1,Sm1_ig2])
+            idx    = self.Sm1G_table[:,iS]    # idx[ig] = index of S^-1 G[ig]
+            sub    = self.Xw[:,iq_ibz][:,idx][:,:,idx]
+            # No TR
+            if self.inv_type=='spatial' or iS<self.inv_index: Xw[:,iq] = sub
+            # TR: reciprocity, X(p,p') = X(-p',-p) (transposed indices). For a Hermitian matrix this is the complex
+            # conjugate, but the stored matrix is not exactly Hermitian (single precision, and O(1) with a Coulomb cutoff)
+            else:                                             Xw[:,iq] = np.swapaxes(sub,-1,-2)
+            # Fractional translation tau of the operation: D(Sq+G1,Sq+G2) = exp[-2 pi i (G1-G2).tau] D(q+S^-1G1,q+S^-1G2)
+            # (the same factor for the operations with time reversal, applied after the transposition)
+            if np.abs(self.tau[iS]).max() > 0:
+                f = np.exp(-2j*np.pi*(self.gvectors @ self.tau[iS]))
+                Xw[:,iq] *= (f[:,None]*np.conj(f)[None,:])[None]
 
-        self.X = X                   
+        self.Xw = Xw
+        X = Xw[0]
+        self.X = X                   # static screening (first frequency)
 
     def saveDBS(self):
         """
@@ -286,10 +330,10 @@ class YamboEm1sRotate():
             else: raise TypeError('\n[ERROR] Variable type not recognized. It should be either float (float32) or double (float64).\n')
         
         # New database
-        dbs = Dataset(path+'/ndb.em1s',mode='w',format='NETCDF4')
+        dbs = Dataset(path+'/'+self.filename,mode='w',format='NETCDF4')
 
         # Old database
-        dbs_ibz = Dataset(self.em1s_path+'/ndb.em1s')
+        dbs_ibz = Dataset(self.em1s_path+'/'+self.filename)
         ibz_dims = dbs_ibz.dimensions.values()
         ibz_vars = dbs_ibz.variables.values() 
 
@@ -366,7 +410,7 @@ class YamboEm1sRotate():
         """
 
         # Old database (reference for q=1)
-        dbs_ibz = Dataset(self.em1s_path+'/ndb.em1s_fragment_1')
+        dbs_ibz = Dataset(self.em1s_path+'/'+self.filename+'_fragment_1')
         ibz_dims = dbs_ibz.dimensions.values()
         ibz_vars = dbs_ibz.variables.values()
         pars = dbs_ibz.variables['FREQ_PARS_sec_iq1'][:]
@@ -378,7 +422,7 @@ class YamboEm1sRotate():
             iq_aux = iq_bz+1
             pars[0] = iq_aux 
 
-            dbs_qbz = Dataset(path+'/ndb.em1s_fragment_%d'%iq_aux,mode='w',format='NETCDF4') 
+            dbs_qbz = Dataset(path+'/%s_fragment_%d'%(self.filename,iq_aux),mode='w',format='NETCDF4') 
 
             # Dimensions
             for dim in ibz_dims: dbs_qbz.createDimension(dim.name,dim.size)
@@ -394,8 +438,11 @@ class YamboEm1sRotate():
             dbs_qbz['FREQ_sec_iq%d'%iq_aux][:]      = freq
 
             # Finally, store expanded screening
-            re, im = [self.X[iq_bz].real, self.X[iq_bz].imag]
-            dbs_qbz['X_Q_%d'%iq_aux][:] = np.stack((re,im),axis=2)
+            # self.X follows the convention of YamboStaticScreeningDB (X = A.T, A being the content of the
+            # variable X_Q_n, with dimensions (freq, G', G, 2)): the transpose must be written back,
+            # otherwise the database contains X(G2,G1) instead of X(G1,G2)
+            XT = np.swapaxes(self.Xw[:,iq_bz],1,2)
+            dbs_qbz['X_Q_%d'%iq_aux][:] = np.stack((XT.real,XT.imag),axis=3)
 
             dbs_qbz.close()
 
