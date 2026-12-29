@@ -80,9 +80,6 @@ Requirements
 - scikit-learn: https://pypi.org/project/scikit-learn/
 - tqdm: https://pypi.org/project/tqdm/
 - spglib: https://spglib.readthedocs.io/en/latest/python-interface.html
-- spgrep: https://pypi.org/project/spgrep/
-- pykdtree: https://pypi.org/project/pykdtree/
-- numba: https://numba.pydata.org/
 
 
 Yambopy works for the following DFT/MBPT codes:
