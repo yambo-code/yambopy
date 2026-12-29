@@ -17,6 +17,8 @@ from yambopy.kpoints import build_ktree, find_kpt
 from yambopy.tools.function_profiler import func_profile
 from yambopy.tools.citations import citation
 
+_HAS_NUMPY_MINMAX = hasattr(np, "minmax")
+
 class YamboWFDB:
     """
     A class to load and manipulate wavefunctions from Yambo (ns.wf).
@@ -689,8 +691,15 @@ def wfc_inner_product(k_bra, wfc_bra, gvec_bra, k_ket, wfc_ket, gvec_ket):
 
     gbra_shift = gvec_bra + G0[None, :]
 
-    g_min = np.minimum(gvec_ket.min(axis=0), gbra_shift.min(axis=0))
-    g_max = np.maximum(gvec_ket.max(axis=0), gbra_shift.max(axis=0))
+    if _HAS_NUMPY_MINMAX:
+        ket_min, ket_max = np.minmax(gvec_ket, axis=0)
+        bra_min, bra_max = np.minmax(gbra_shift, axis=0)
+    else:
+        # Backward compatibility for numpy < 2.6
+        ket_min, ket_max = gvec_ket.min(axis=0), gvec_ket.max(axis=0)
+        bra_min, bra_max = gbra_shift.min(axis=0), gbra_shift.max(axis=0)
+    g_min = np.minimum(ket_min, bra_min)
+    g_max = np.maximum(ket_max, bra_max)
     grid_shape = g_max - g_min + 1
 
     lookup = np.full(grid_shape, -1, dtype=int)
