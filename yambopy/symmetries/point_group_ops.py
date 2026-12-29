@@ -70,14 +70,15 @@ def get_pg_info(symm_mats):
     class_dict = dict()
     for i, n in enumerate(class_map):
         class_dict.setdefault(n, []).append(i)
-    class_dict = {n: rep for n, rep in class_dict.items() if len(rep) > 0}
+    class_dict = {n: rep for n, rep in sorted(class_dict.items()) if len(rep) > 0}
     return pg_label, classes, class_dict, char_tab, irreps
 
 
 def decompose_rep2irrep(red_rep, char_table, pg_order, class_order,
                         irrep_labels, tol=1e-3):
+    char_table = np.atleast_2d(char_table)
     irrep_coeff = np.einsum(
-        'j,j,rj->r', class_order, red_rep, char_table, optimize=True) / pg_order
+        'j,j,rj->r', class_order, red_rep, np.conj(char_table), optimize=True) / pg_order
     assert np.abs(irrep_coeff.imag).max() < tol, print(
         np.abs(irrep_coeff.imag).max())
     irrep_coeff = irrep_coeff.real
@@ -537,17 +538,21 @@ def pg_to_chartab(PG):
         mr5 = 0.5 * (1.0 - np.sqrt(5.0))
         if pg.family == "T":
             if pg.subfamily == "h":
+                w = np.exp(2j * np.pi / 3)
+                w2 = np.conj(w)
                 irreps, classes, chars = (
-                    ["Ag", "Au", "Eg", "Eu", "Tg", "Tu"], [
-                        "E", "4C_3", "4C_3^2", "3C_2", "i", "S_6", "S_6^5",
+                    ["Ag", "Au", "E_1g", "E_2g", "E_1u", "E_2u", "Tg", "Tu"], [
+                        "E", "4C_3", "4C_3^2", "3C_2", "i", "4S_6", "4S_6^5",
                         "3sigma_h"
                     ],
-                    np.array([[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                              [1.0, 1.0, 1.0, 1.0, -1.0, -1.0, -1.0, -1.0],
-                              [2.0, cp3, cp3, 2.0, 2.0, cp3, cp3, 1.0],
-                              [2.0, cp3, cp3, 2.0, -2.0, -cp3, -cp3, -1.0],
-                              [3.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0, -1.0],
-                              [3.0, 0.0, 0.0, -1.0, -1.0, 0.0, 0.0, 1.0]]))
+                    np.array([[1, 1, 1, 1, 1, 1, 1, 1],
+                              [1, 1, 1, 1, -1, -1, -1, -1],
+                              [1, w, w2, 1, 1, w2, w, 1],
+                              [1, w2, w, 1, 1, w, w2, 1],
+                              [1, w, w2, 1, -1, -w2, -w, -1],
+                              [1, w2, w, 1, -1, -w, -w2, -1],
+                              [3, 0, 0, -1, 3, 0, 0, -1],
+                              [3, 0, 0, -1, -3, 0, 0, 1]], dtype=complex))
             elif pg.subfamily == "d":
                 irreps, classes, chars = (["A1", "A2", "E", "T1", "T2"], [
                     "E", "8C_3", "3C_2", "6S_4", "6sigma_d"
@@ -559,11 +564,14 @@ def pg_to_chartab(PG):
                                                     [3.0, 0.0, -1.0, -1.0,
                                                      1.0]]))
             else:
-                irreps, classes, chars = (["A", "E", "T"],
+                w = np.exp(2j * np.pi / 3)
+                w2 = np.conj(w)
+                irreps, classes, chars = (["A", "E_1", "E_2", "T"],
                                           ["E", "4C_3", "4C_3^2", "3C_2"],
-                                          np.array([[1.0, 1.0, 1.0, 1.0],
-                                                    [2.0, cp3, cp3, 2.0],
-                                                    [3.0, 0.0, 0.0, -1.0]]))
+                                          np.array([[1, 1, 1, 1],
+                                                    [1, w, w2, 1],
+                                                    [1, w2, w, 1],
+                                                    [3, 0, 0, -1]], dtype=complex))
         elif pg.family == "O":
             if pg.subfamily == "h":
                 irreps, classes, chars = (
@@ -1998,6 +2006,8 @@ def generate_symel_to_class_map(symels, ctab):
                 cn_class_map(class_map, pg.n, 2, 0)  # Cn
                 class_map[pg.n + 2:3 * ns + 2] = ns + 1  # C2'
                 class_map[3 * ns + 2:2 * pg.n + 2] = ns + 2  # C2''
+                if pg.n == 2:
+                    class_map[4], class_map[5] = 3, 2
                 for i in range(2 * pg.n + 2,
                                3 * pg.n):  # = 2*pg.n+3:3*pg.n+1 # Sn
                     if i > 3 * pg.n - ns:
@@ -2043,6 +2053,8 @@ def generate_symel_to_class_map(symels, ctab):
             if pg.n % 2 == 0:
                 class_map[-pg.n:-ns] = ncls - 2  # Cn'
                 class_map[-ns:] = ncls - 1  # Cn''
+                if pg.n == 2:
+                    class_map[2], class_map[3] = 3, 2
             else:
                 class_map[-pg.n:] = ncls - 1  # Cn
     else:
@@ -2393,6 +2405,49 @@ if __name__ == '__main__':
                 "Td": [16, 6 + I], # C3_diag, S4z
                 "Oh": [6, 16, 0+I] # O + i
             }
+
+        def test_decompose_all_32_groups(self):
+            for label, gen_idx in self.generators.items():
+                with self.subTest(group=label):
+                    mats = self.qe.get_group_by_generators(gen_idx)
+                    R, _ = np.linalg.qr(np.random.randn(3, 3))
+                    mats_rot = np.einsum('ij,njk,kl->nil', R, mats, R.T)
+                    np.random.shuffle(mats_rot)
+
+                    pg_label, classes, class_dict, char_tab, irreps = get_pg_info(mats_rot)
+                    char_tab_2d = np.atleast_2d(char_tab)
+                    order = len(mats_rot)
+                    n_cls = len(classes)
+
+                    self.assertEqual(list(class_dict.keys()), list(range(n_cls)))
+
+                    class_order = np.array([len(class_dict[k]) for k in range(n_cls)])
+                    parsed_order = grab_class_orders(classes)
+                    np.testing.assert_allclose(class_order, parsed_order)
+                    self.assertEqual(int(class_order.sum()), order)
+
+                    gram = np.einsum(
+                        'j,rj,sj->rs', class_order, char_tab_2d, np.conj(char_tab_2d)
+                    ) / order
+                    np.testing.assert_allclose(gram, np.eye(len(irreps)), atol=1e-6)
+
+                    vec_tr = np.trace(mats_rot, axis1=1, axis2=2)
+                    pvec_tr = np.linalg.det(mats_rot) * vec_tr
+                    quad_tr = 0.5 * (vec_tr**2 + np.trace(mats_rot @ mats_rot, axis1=1, axis2=2))
+
+                    for rep_tr in (vec_tr, pvec_tr, quad_tr):
+                        for k in range(n_cls):
+                            vals = rep_tr[class_dict[k]]
+                            self.assertTrue(np.allclose(vals, vals[0], atol=1e-4))
+                        red_rep = np.array([rep_tr[class_dict[k][0]] for k in range(n_cls)])
+                        res = decompose_rep2irrep(red_rep, char_tab, order, class_order, irreps)
+                        self.assertTrue(len(res.strip()) > 0)
+
+                    for r, irrep_name in enumerate(irreps):
+                        res = decompose_rep2irrep(
+                            char_tab_2d[r], char_tab, order, class_order, irreps
+                        )
+                        self.assertEqual(res.strip(), irrep_name)
 
         def test_randomized_32_groups(self):
             """

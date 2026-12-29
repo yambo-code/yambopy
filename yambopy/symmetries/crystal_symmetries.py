@@ -2,7 +2,6 @@
 # Authors: MN
 #
 import numpy as np
-import spgrep
 import spglib
 from yambopy.dbs.latticedb import YamboLatticeDB
 from yambopy.tools.citations import citation
