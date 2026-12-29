@@ -13,13 +13,6 @@ import scipy.fft
 from yambopy.io.cubetools import write_cube
 from yambopy.dbs.latticedb import YamboLatticeDB
 import scipy
-try:
-    from pykdtree.kdtree import KDTree 
-    ## pykdtree is much faster and is recommanded
-    ## pip install pykdtree
-    ## useful in Dmat computation
-except ImportError as e:
-    from scipy.spatial import KDTree
 from yambopy.kpoints import build_ktree, find_kpt
 from yambopy.tools.function_profiler import func_profile
 from yambopy.tools.citations import citation
@@ -652,63 +645,69 @@ class YamboWFDB:
 
 ##
 @func_profile
-def wfc_inner_product(k_bra, wfc_bra, gvec_bra, k_ket, wfc_ket, gvec_ket, ket_Gtree=None):
+def wfc_inner_product(k_bra, wfc_bra, gvec_bra, k_ket, wfc_ket, gvec_ket):
     """
     Computes the inner product between two wavefunctions in reciprocal space. <k_bra | k_ket>
-    
+
     Parameters
     ----------
     k_bra : ndarray
         Crystal momentum of the bra wavefunction (3,) in reduced coordinates.
     wfc_bra : ndarray
-        Wavefunction coefficients for the bra state with shape (nspin, nbnd, nspinor, ng).
+        Wavefunction coefficients for the bra state with shape (nspin, nbnd_bra, nspinor, ng_bra).
     gvec_bra : ndarray
-        Miller indices of the bra wavefunction (ng, 3) in reduced coordinates.
+        Miller indices of the bra wavefunction (ng_bra, 3) in reduced coordinates.
     k_ket : ndarray
         Crystal momentum of the ket wavefunction (3,) in reduced coordinates.
     wfc_ket : ndarray
-        Wavefunction coefficients for the ket state with shape (nspin, nbnd, nspinor, ng).
+        Wavefunction coefficients for the ket state with shape (nspin, nbnd_ket, nspinor, ng_ket).
     gvec_ket : ndarray
-        Miller indices of the ket wavefunction (ng, 3) in reduced coordinates.
-    ket_Gtree  : scipy.spatial._kdtree.KDTree (optional)
-        Kdtree for gvec_ket. leave it or give None to internally build one
-    #
+        Miller indices of the ket wavefunction (ng_ket, 3) in reduced coordinates.
+
     Returns
     -------
     ndarray
-        Inner product matrix of shape (nspin, nbnd, nbnd). If the momenta mismatch
-        is too large, returns a zero matrix.
+        Inner product matrix of shape (nspin, nbnd_bra, nbnd_ket). If the momenta mismatch
+        , returns a zero matrix.
     """
-    #
-    # Check consistency of wavefunction dimensions
-    assert wfc_ket.shape[:3] == wfc_bra.shape[:3], "Inconsistant wfcs"
-    #
-    nspin, nbnd, nspinor = wfc_ket.shape[:3]
-    kdiff = k_bra-k_ket
-    G0 = np.rint(kdiff).astype(int)
-    kdiff = kdiff-G0
-    ## crystal momentum mismatch delta_{k,k'}
-    if np.max(np.abs(kdiff)) > 1e-5:
-        return np.zeros((nspin, nbnd, nbnd),dtype=wfc_ket.dtype)
-    # Construct KDTree for nearest-neighbor search in G-vectors
-    if ket_Gtree is None:
-        ket_Gtree = KDTree(gvec_ket)
-    gbra_shift = gvec_bra + G0[None,:]
-    ## get the nearest indices and their distance
-    dd, ii = ket_Gtree.query(gbra_shift, k=1)
-    #
-    wfc_bra_tmp = np.zeros(wfc_ket.shape,dtype=wfc_ket.dtype)
-    # Get only the indices that are present
-    bra_idx = ii[dd < 1e-6]
-    #
-    wfc_bra_tmp[:,:,:,bra_idx] = wfc_bra[...,dd<1e-6].conj()
-    # return the dot product
-    inprod = np.zeros((nspin, nbnd, nbnd),dtype=wfc_bra.dtype)
-    for ispin in range(nspin):
-        inprod[ispin] = wfc_bra_tmp[ispin].reshape(nbnd,-1)@wfc_ket[ispin].reshape(nbnd,-1).T
-    #return np.einsum('sixg,sjxg->sij',wfc_bra_tmp,wfc_ket,optimize=True) #// einsum is very slow
-    return inprod
+    nspin_bra, nbnd_bra, nspinor_bra, ng_bra = wfc_bra.shape
+    nspin_ket, nbnd_ket, nspinor_ket, ng_ket = wfc_ket.shape
+    assert nspinor_bra == nspinor_ket and nspin_bra == nspin_ket, "Incompatible dimensions"
 
+    kdiff = k_bra - k_ket
+    G0 = np.rint(kdiff).astype(int)
+    kdiff = kdiff - G0
+
+    inprod = np.zeros((nspin_bra, nbnd_bra, nbnd_ket), dtype=wfc_ket.dtype)
+    if np.max(np.abs(kdiff)) > 1e-5:
+        return inprod
+
+    if not np.issubdtype(gvec_bra.dtype, np.integer):
+        gvec_bra = np.rint(gvec_bra).astype(int)
+    if not np.issubdtype(gvec_ket.dtype, np.integer):
+        gvec_ket = np.rint(gvec_ket).astype(int)
+
+    gbra_shift = gvec_bra + G0[None, :]
+
+    g_min = np.minimum(gvec_ket.min(axis=0), gbra_shift.min(axis=0))
+    g_max = np.maximum(gvec_ket.max(axis=0), gbra_shift.max(axis=0))
+    grid_shape = g_max - g_min + 1
+
+    lookup = np.full(grid_shape, -1, dtype=int)
+
+    ket_idx = gvec_ket % grid_shape
+    lookup[ket_idx[:, 0], ket_idx[:, 1], ket_idx[:, 2]] = np.arange(ng_ket)
+
+    bra_idx = gbra_shift % grid_shape
+    mapped_ket_idx = lookup[bra_idx[:, 0], bra_idx[:, 1], bra_idx[:, 2]]
+    mask = mapped_ket_idx != -1
+
+    wfc_bra_tmp = np.zeros((nspin_bra, nbnd_bra, nspinor_bra, ng_ket), dtype=wfc_ket.dtype)
+    wfc_bra_tmp[:, :, :, mapped_ket_idx[mask]] = wfc_bra[:, :, :, mask].conj()
+
+    for ispin in range(nspin_bra):
+        inprod[ispin] = wfc_bra_tmp[ispin].reshape(nbnd_bra, -1) @ wfc_ket[ispin].reshape(nbnd_ket, -1).T
+    return inprod
 
 def su2_mat(symm_mat,time_rev1):
     """
