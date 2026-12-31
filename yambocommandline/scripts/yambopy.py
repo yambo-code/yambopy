@@ -2,6 +2,7 @@
 #TODO: delete/move any other scripts in this directory
 from yambopy import *
 from yambocommandline.commands import *
+from yambopy.io.h5compat import db_isfile, resolve_db
 import argparse
 import sys
 import importlib.metadata
@@ -120,12 +121,12 @@ class PlotEm1sCmd(Cmd):
             dbname="pp"
 
         for folder in folders: 
-            if os.path.isdir(folder) and os.path.isfile("%s/ndb.%s" % (folder,dbname)):
-                if not os.path.isfile("%s/ns.db1"%folder):
-                    if not os.path.isfile("%s/../SAVE/ns.db1"%folder):
+            if os.path.isdir(folder) and db_isfile("%s/ndb.%s" % (folder,dbname)):
+                if not db_isfile("%s/ns.db1"%folder):
+                    if not db_isfile("%s/../SAVE/ns.db1"%folder):
                         if args.verbose: print("SAVE folder not found")
                     else:
-                        os.system('cp %s/../SAVE/ns.db1 %s/'%(folder,folder))
+                        os.system('cp %s %s/'%(resolve_db("%s/../SAVE/ns.db1"%folder),folder))
                 print("Reading epsilon from: "+folder)
                 ys = YamboStaticScreeningDB(save=folder,em1s=folder)
                 #plot epsilon^-1_{00} = [(1+vX)]_{00}

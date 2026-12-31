@@ -245,10 +245,18 @@ def copy_pp(self):
 
     #change the spin value in the main file
     #also need to change the number of bands so yambo will read it
-    main_pp = os.path.join(dst,'ndb.pp')
-    with Dataset(main_pp,'r+') as dst_db:
-        dst_db.variables['SPIN_VARS'][1]=2
-        dst_db.variables['X_PARS_1'][2]=spin_bands
+    from yambopy.io.h5compat import resolve_db, copy_db
+    import numpy as np
+    main_pp = resolve_db(os.path.join(dst,'ndb.pp'))
+    with Dataset(main_pp) as pp_db:
+        #name of the variable with the band range and position of the last band
+        for bands,last in (('X_BANDS',1),('X_band_range',1),('X_PARS_1',2)):
+            if bands in pp_db.variables: break
+        data = {name:np.array(pp_db.variables[name][:]) for name in ('SPIN_VARS',bands)}
+    data['SPIN_VARS'][1] = 2
+    data[bands][last] = spin_bands
+    copy_db(main_pp,main_pp+'.tmp',data=data)
+    os.replace(main_pp+'.tmp',main_pp)
 
 def update_cell_and_positions(self):
     """

@@ -110,6 +110,74 @@ def db_glob(pattern):
         out += glob(os.path.join(folder, _join_name(kind,root,not is_h5)))
     return sorted(set(out))
 
+def db_fragment(filename,i):
+    """
+    Name of the fragment ``i`` of a database: ``ndb.<name>`` -> ``ndb.<name>_fragment_<i>``,
+    ``<name>.calc.h5`` -> ``<name>_fragment_<i>.calc.h5``
+    """
+    folder, base = os.path.split(os.fspath(filename))
+    parts = _split_name(base)
+    if parts is None: return "%s_fragment_%d"%(os.fspath(filename),i)
+    kind,root,is_h5 = parts
+    return os.path.join(folder, _join_name(kind,"%s_fragment_%d"%(root,i),is_h5))
+
+def copy_db(src,dst,data=None,rename=None):
+    """
+    Copy the database ``src`` into ``dst``, in the same format (NetCDF or Lumen HDF5).
+
+      * ``data``   : {variable name: array}, new content of some variables (the shape may change);
+      * ``rename`` : {variable name: new name}.
+
+    The keys of both dictionaries are the names found in ``src``.
+    """
+    src,dst = resolve_db(src),os.fspath(dst)
+    data    = {} if data is None else data
+    rename  = {} if rename is None else rename
+    if is_lumen_hdf5(src): _copy_h5(src,dst,data,rename)
+    else:                  _copy_netcdf(src,dst,data,rename)
+
+def _dim_name(size):
+    """ Name used by Lumen for a dimension of the given size """
+    return 'D_%010d'%size
+
+def _copy_h5(src,dst,data,rename):
+    with h5py.File(src,'r') as fin, h5py.File(dst,'w') as fout:
+        for key,value in fin.attrs.items(): fout.attrs[key] = value
+        for name,var in fin.items():
+            new_name = rename.get(name,name)
+            if name not in data:
+                fin.copy(var,fout,name=new_name)
+                continue
+            array = np.asarray(data[name]).astype(var.dtype)
+            out = fout.create_dataset(new_name,data=array)
+            for key,value in var.attrs.items():
+                # the names of the dimensions are stored in Fortran order
+                if key=='dim_names': value = np.array([_dim_name(n) for n in array.shape[::-1]],dtype=value.dtype)
+                out.attrs[key] = value
+
+def _copy_netcdf(src,dst,data,rename):
+    if not _has_netcdf: raise ImportError("netCDF4 is needed to copy %s"%src)
+    with netCDF4.Dataset(src,'r') as fin, netCDF4.Dataset(dst,'w',format=fin.data_model) as fout:
+        fin.set_auto_maskandscale(False)
+        fin.set_auto_chartostring(False)
+        fout.setncatts({key:fin.getncattr(key) for key in fin.ncattrs()})
+        for name,var in fin.variables.items():
+            if name in data:
+                array = np.asarray(data[name])
+                dims  = [(_dim_name(n),n) for n in array.shape]
+            else:
+                array = var[...]
+                dims  = [(d,None if fin.dimensions[d].isunlimited() else fin.dimensions[d].size) for d in var.dimensions]
+            for dname,size in dims:
+                if dname not in fout.dimensions: fout.createDimension(dname,size)
+            attrs = {key:var.getncattr(key) for key in var.ncattrs()}
+            out = fout.createVariable(rename.get(name,name),var.dtype,tuple(d for d,_ in dims),
+                                      fill_value=attrs.pop('_FillValue',None))
+            out.set_auto_maskandscale(False)
+            out.set_auto_chartostring(False)
+            out.setncatts(attrs)
+            out[...] = array
+
 def is_lumen_hdf5(filename):
     """ True if the file is a plain HDF5 file (written by Lumen compiled with --with-hdf5-only) """
     if not _has_h5py: return False
@@ -169,14 +237,22 @@ class H5Variable():
 # unchanged the packed array is rebuilt here, on the fly, from the separate variables.
 # database name (start of the file name) -> {packed variable: [separate variables, in order]}
 # ---------------------------------------------------------------------------------------------
+_X_PACKED = {'X_PARS_1':['X_matrix_size','X_band_range','X_e_h_energy_range'],
+             'X_PARS_3':['X_poles','RL_vectors_in_the_sum','r_Vnl_included','Field_direction',
+                         'BZ_energy_Double_Grid','BZ_energy_DbGd_points','BZ_Q_point_size_factor']}
 _PACKED = {
  'elph_gkkp'      : {'PARS':['ELPH_Phonon_modes','ELPH_Q_points','ELPH_K_points','ELPH_El_PH_bands',
                              'ELPH_Using_the_Q_grid','ELPH_Bare_interaction','ELPH_Debye_Waller']},
  'dipoles'        : {'PARS':['DIP_band_range','DIP_band_range_limits','DIP_e_h_energy_range','RL_vectors_in_the_sum',
                              'r_Vnl_included','Bands_ordered','Direct_v_evaluation']},
- 'em1s'           : {'X_PARS_1':['X_matrix_size','X_band_range','X_e_h_energy_range'],
-                     'X_PARS_3':['X_poles','RL_vectors_in_the_sum','r_Vnl_included','Field_direction',
-                                 'BZ_energy_Double_Grid','BZ_energy_DbGd_points','BZ_Q_point_size_factor']},
+ # response functions (old HDF5 databases: the current ones use the same names of the NetCDF ones,
+ # X_NG, X_BANDS, ..., so nothing is rebuilt)
+ 'em1s'           : _X_PACKED,
+ 'em1d'           : _X_PACKED,
+ 'pp'             : _X_PACKED,
+ 'Xx'             : _X_PACKED,
+ 'Xo'             : _X_PACKED,
+ 'Xmpa'           : _X_PACKED,
  'Double_Grid'    : {'PARS':['FineGd_Bands','FineGd_Number_of_pts_Energy_grid','Xk_FGbare_N',
                              'FineGd_Number_of_pts_fine_coarse_IBZ_map','FineGd_Number_of_pts_fine_coarse_BZ_map']},
  'QP'             : {'PARS':['qp_nb','qp_nk','QP_tot_states','GWo_SC_iterations','GW_SC_iterations','qp_desc_n']},

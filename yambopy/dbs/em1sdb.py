@@ -11,9 +11,31 @@ import os
 import shutil
 import numpy as np
 import matplotlib.pyplot as plt
-from yambopy.io.h5compat import Dataset, db_isfile
+from yambopy.io.h5compat import Dataset, db_isfile, resolve_db, db_fragment, copy_db
 from yambopy.lattice import rec_lat, car_red
 from yambopy.tools.string import marquee
+
+def X_from_disk(data):
+    """
+    First frequency of the variable ``X_Q_<iq>`` as a complex matrix X[G1,G2]
+    """
+    data = np.asarray(data)
+    if data.ndim==4 and data.shape[-1]==2: # (freq,G2,G1,re/im)
+        return (data[0,:,:,0]+1j*data[0,:,:,1]).T
+    return data[0,0]+1j*data[0,1]          # layout (freq,re/im,G,G)
+
+def X_to_disk(data,X):
+    """
+    Inverse of X_from_disk: copy of ``data`` with the first frequency replaced by the matrix X[G1,G2]
+    """
+    data = np.array(data)
+    if data.ndim==4 and data.shape[-1]==2:
+        data[0,:,:,0] = X.T.real
+        data[0,:,:,1] = X.T.imag
+    else:
+        data[0,0] = X.real
+        data[0,1] = X.imag
+    return data
 
 class YamboStaticScreeningDB(object):
     """
@@ -22,6 +44,10 @@ class YamboStaticScreeningDB(object):
     This reads the databases ``ndb.em1s*`` or equivalently the static part of the ``ndb.pp*``.
     There :math:`√v(q,g1) \chi_{g1,g2} (q,\omega=0) √v(q,g2)` is stored.
     
+    With the q-centered cutoff of Lumen (variables ``X_NCQ``, ``X_IGQ``) only the G-vectors of the sphere of each q
+    are stored. ``X`` is expanded here in the full block of ``size`` G-vectors (zero outside the sphere) and the
+    G-vectors of each sphere (0-based indices) are listed in ``qsphere``, which is None otherwise.
+
     If a Coulomb truncation is used for :math:`v(q,g)`, then the database ``ndb.cutoff`` is also read.
 
     We obtain the microscopic inverse dielectric function and the macroscopic dielectric function as:
@@ -39,7 +65,7 @@ class YamboStaticScreeningDB(object):
         self.no_cutoff = do_not_read_cutoff
 
         #read lattice parameters
-        if os.path.isfile('%s/%s'%(self.save,db1)):
+        if db_isfile('%s/%s'%(self.save,db1)):
             try:
                 database = Dataset("%s/%s"%(self.save,db1), 'r')
                 self.alat = database.variables['LATTICE_PARAMETER'][:]
@@ -54,7 +80,7 @@ class YamboStaticScreeningDB(object):
             raise FileNotFoundError("File %s not found."%db1)
 
         #read em1s database
-        if not os.path.isfile("%s/%s"%(self.em1s,self.filename)): 
+        if not db_isfile("%s/%s"%(self.em1s,self.filename)): 
             if db_isfile("%s/%s"%(self.em1s,'ndb.pp')): self.filename = 'ndb.pp' # check for ppa instead of static screening
             else: raise FileNotFoundError("File %s not found."%self.filename)
 
@@ -64,8 +90,15 @@ class YamboStaticScreeningDB(object):
             raise IOError("Error opening %s/%s in YamboStaticScreeningDB"%(self.save,self.filename))
         
         #read some parameters
-        size,band_0,band_1 = database.variables['X_PARS_1'][:3]
+        if 'X_NG' in database.variables: # one variable per quantity
+            size           = database.variables['X_NG'][:][0]
+            ng_shell       = database.variables['X_NG_SHELL'][:][0]
+            band_0,band_1  = database.variables['X_BANDS'][:][:2]
+        else:                            # old databases: parameters packed in X_PARS_1
+            size,band_0,band_1 = database.variables['X_PARS_1'][:][:3]
+            ng_shell           = size
         self.size = int(size)
+        self.ng_shell = int(ng_shell)    # cutoff given in input
         self.nbands = int(band_1-band_0+1)
         self.first_band, self.last_band = int(band_0), int(band_1)
 
@@ -81,6 +114,13 @@ class YamboStaticScreeningDB(object):
         self.red_qpoints = car_red(self.car_qpoints,self.rlat) 
         self.nqpoints = len(self.car_qpoints)
 
+        # q-centered cutoff: G-vectors of the sphere of each q
+        self.qsphere = None
+        if 'X_NCQ' in database.variables:
+            ncq = np.array(database.variables['X_NCQ'][:]).astype(int)
+            igq = np.array(database.variables['X_IGQ'][:]).astype(int) # (nq,max(ncq)), Fortran indices
+            self.qsphere = [ igq[iq,:ncq[iq]]-1 for iq in range(self.nqpoints) ]
+
         try:
             database.variables['CUTOFF'][:]
             self.cutoff = str(database.variables['CUTOFF'][:][0],'UTF-8').strip()
@@ -89,11 +129,15 @@ class YamboStaticScreeningDB(object):
         #read fragments
         read_fragments=True
         for iQ in range(self.nqpoints):
-            if not os.path.isfile("%s/%s_fragment_%d"%(self.em1s,self.filename,iQ+1)): read_fragments=False
+            if not db_isfile(self._fragment_name(iQ)): read_fragments=False
         if read_fragments: self.readDBs() # get sqrt(v)*X*sqrt(v)
 
         #get square root of Coulomb potential v(q,G) 
         self.get_Coulomb()
+
+    def _fragment_name(self,iq):
+        """ Database with the screening of the q-point iq (0-based) """
+        return db_fragment("%s/%s"%(self.em1s,self.filename),iq+1)
 
     def readDBs(self):
         """
@@ -105,49 +149,41 @@ class YamboStaticScreeningDB(object):
         for nq in range(self.nqpoints):
 
             #open database for each k-point
-            filename = "%s/%s_fragment_%d"%(self.em1s,self.filename,nq+1)
-            try:
-                database = Dataset(filename)
-            except:
-                print("warning: failed to read %s"%filename)
+            database = Dataset(self._fragment_name(nq))
 
+            # static screening means we have only one frequency (the first one of em1d and pp)
+            Xq = X_from_disk(database.variables['X_Q_%d'%(nq+1)][:])
 
-            # static screening means we have only one frequency
-            # this try except is because the way this is stored has changed in yambo
-            # Reading like this is not the best way to do it, but it works for now 
-            try:
-                re, im = database.variables['X_Q_%d'%(nq+1)][0,:]
-            except:
-                re, im = database.variables['X_Q_%d'%(nq+1)][0,:].T
+            if self.qsphere is None:
+                self.X[nq] = Xq
+            else: # stored by components
+                ig = self.qsphere[nq]
+                self.X[nq][np.ix_(ig,ig)] = Xq
 
-            self.X[nq] = re + 1j*im
-         
             #close database
             database.close()
 
     def saveDBS(self,path):
         """
-        Save the database
+        Save the database, in the same format (NetCDF or HDF5) of the one read.
+        With the q-centered cutoff only the G-vectors of each q-sphere are saved.
         """
         if os.path.isdir(path): shutil.rmtree(path)
         os.mkdir(path)
 
-        #copy all the files
-        oldpath = self.save
-        filename = self.filename
-        shutil.copyfile("%s/%s"%(oldpath,filename),"%s/%s"%(path,filename))
-        for nq in range(self.nqpoints):
-            fname = "%s_fragment_%d"%(filename,nq+1)
-            shutil.copyfile("%s/%s"%(oldpath,fname),"%s/%s"%(path,fname))
+        #copy the header
+        filename = resolve_db("%s/%s"%(self.em1s,self.filename))
+        shutil.copyfile(filename,os.path.join(path,os.path.basename(filename)))
 
-        #edit with the new wfs
-        X = self.X
+        #copy the fragments, replacing the screening
         for nq in range(self.nqpoints):
-            fname = "%s_fragment_%d"%(filename,nq+1)
-            database = Dataset("%s/%s"%(path,fname),'r+')
-            database.variables['X_Q_%d'%(nq+1)][0,0,:] = X[nq].real
-            database.variables['X_Q_%d'%(nq+1)][0,1,:] = X[nq].imag
-            database.close()
+            fname = resolve_db(self._fragment_name(nq))
+            var = 'X_Q_%d'%(nq+1)
+            with Dataset(fname) as database:
+                data = np.array(database.variables[var][:])
+            Xq = self.X[nq]
+            if self.qsphere is not None: Xq = Xq[np.ix_(self.qsphere[nq],self.qsphere[nq])]
+            copy_db(fname,os.path.join(path,os.path.basename(fname)),data={var:X_to_disk(data,Xq)})
 
     def writeeps(self,filename='em1s.dat',ng1=0,ng2=0,volume=False):
         """
@@ -385,6 +421,9 @@ class YamboStaticScreeningDB(object):
         app('filename:         %s'%self.filename)
         app('nqpoints (ibz):   %d'%self.nqpoints)
         app('X size (G-space): %d'%self.size) 
+        if self.qsphere is not None:
+            ncq = [len(ig) for ig in self.qsphere]
+            app('q-centered cutoff: %d-%d G-vectors per q (input: %d)'%(min(ncq),max(ncq),self.ng_shell))
         app('cutoff:           %s'%self.cutoff) 
         app('bands:            %d (%d-%d)'%(self.nbands,self.first_band,self.last_band))
 

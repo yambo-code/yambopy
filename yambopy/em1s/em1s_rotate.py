@@ -11,7 +11,8 @@
 import numpy as np
 import os
 import shutil
-from yambopy.io.h5compat import Dataset
+from yambopy.io.h5compat import Dataset, db_isfile, resolve_db, db_fragment, copy_db
+from yambopy.dbs.em1sdb import X_to_disk
 from yambopy.lattice import car_red, vec_in_list
 from yambopy.kpoints import expand_kpoints
 from yambopy.tools.string import marquee
@@ -77,7 +78,7 @@ class YamboEm1sRotate():
         supported_cutoffs = ['none','slab z']
         self.cutoff       = yem1s.cutoff
 
-        if yem1s.filename != 'ndb.em1s': raise NotImplementedError("[ERROR] The screening rotation is only implemented for ndb.em1s.")
+        if yem1s.filename not in ('ndb.em1s','em1s.calc.h5'): raise NotImplementedError("[ERROR] The screening rotation is only implemented for ndb.em1s.")
         if yem1s.cutoff not in supported_cutoffs: raise NotImplementedError("[ERROR] The em1s rotation is not currently implemented for cutoff %s."%yem1s.cutoff)
 
         self.rlat         = yem1s.rlat
@@ -88,12 +89,14 @@ class YamboEm1sRotate():
         self.red_gvectors = yem1s.red_gvectors
         self.ngvectors    = yem1s.ngvectors
         self.X_ibz        = yem1s.X
+        self.qsphere_ibz  = yem1s.qsphere
         self.em1s_path    = yem1s.em1s
+        self.filename     = yem1s.filename
 
         self.k_output     = 'kpoints_bz.dat'
 
         # Get symmetries in CC and real-space atomic positions
-        if not os.path.isfile('%s/%s'%(save_path,db1)): raise FileNotFoundError("File %s not found."%db1)
+        if not db_isfile('%s/%s'%(save_path,db1)): raise FileNotFoundError("File %s not found."%db1)
         database = Dataset("%s/%s"%(save_path,db1), 'r')
         self.sym_car = np.transpose( database.variables['SYMMETRY'][:], (0,2,1) ) # transpose leaving first axis as symm index
         n_atoms =  database.variables['N_ATOMS'][:].astype(int)
@@ -212,10 +215,20 @@ class YamboEm1sRotate():
 
         self.X = X                   
 
+        # q-centered cutoff: the sphere of Sq contains the G-vectors G such that S^{-1}G is in the sphere of q
+        self.qsphere = None
+        if self.qsphere_ibz is not None:
+            self.qsphere = [ np.where(np.isin(self.Sm1G_table[:,iS],self.qsphere_ibz[iq_ibz]))[0]
+                             for iq_ibz,iS in zip(self.qpoints_indices,self.syms_indices) ]
+
     def saveDBS(self):
         """
         Write yambo-compatible ndb.em1s and ndb.em1s_fragment* 
         databases containing the expanded static screening.
+
+        The databases are written in the same format of the IBZ ones (NetCDF or HDF5, 
+        old or current layout of the variables): all the variables are copied from the 
+        IBZ databases, only the ones depending on the q-points are replaced.
 
         TODO: 
         - enable restarts
@@ -246,160 +259,70 @@ class YamboEm1sRotate():
     def write_em1s_header(self,path):
         """ Write ndb.em1s
 
-            :: Dimensions ([F]ixed or [V]ariable):
-               0 - D_0000000003 = 3   [F]-> HEAD_VERSION, HEAD_QPT, X_RL_vecs
-               1 - D_0000000001 = 1   [F]-> HEAD_REVISION, SERIAL_NUMBER, HEAD_WF, CUTOFF, FRAGMENTED,
-                                            Xs_energies_xc_KIND, Xs_wavefunctions_xc_KIND, GAUGE, 
-                                            X_Time_ordering, X_TDDFT_KERNEL, X_OPTICAL_AVERAGE
-               2 - D_0000000002 = 2   [F]-> SPIN_VARS, TEMPERATURES, X_DRUDE
-               3 - D_0000000004 = 4   [F]-> HEAD_R_LATT
-               4 - D_00000000Nk = Nk  [V]-> HEAD_QPT
-               5 - D_0000000100 = 100 [F]-> CUTOFF, Xs_energies_xc_KIND, Xs_wavefunctions_xc_KIND,
-                                            GAUGE, X_Time_ordering, X_TDDFT_KERNEL, X_OPTICAL_AVERAGE
-               6 - D_0000000005 = 5   [F]-> X_PARS_1
-               7 - D_0000000010 = 10  [F]-> X_PARS_3
-               8 - D_00000000NG = NG  [V]-> X_RL_vecs
-
-            :: Contents of X_PARS_1:
-                - [V]X matrix size, X%ng 
-                - [F]X band range, tmp_ib (start, end)
-                - [F]X e/h energy range, X%ehe (start, end)  
-
-            :: Contents of X_PARS_2: [Not usually written, we assume it's not present]
-
-            :: Contents of X_PARS_3:
-                - [F]X poles, X%cg_percentual,
-                - [V]RL vectors in the sum, X%ngostnts
-                - [F][r,Vnl] included, X%Vnl_included
-                - [F]Longitudinal Gauge, local_long_gauge [normally absent]
-                - [F]Field direction, X%q0 (x,y,z)
-                - [F]BZ energy Double Grid, use_X_DbGd
-                - [F]BZ energy DbGd points, X_DbGd_nkpts
-                - [F]BZ Q point size factor, X_DbGd_percentual
-
+            Replaced variables:
+                - HEAD_QPT    : (3,Nq) expanded q-points, in iku
+                - HEAD_R_LATT : (4)    number of q/k-points
+              and, with the q-centered cutoff:
+                - X_NCQ       : (Nq)        number of G-vectors in the sphere of each q
+                - X_IGQ       : (Nq,max(NCQ)) indices (from 1) of those G-vectors
         """
-        def netcdftype(var_type):
-            """ Distinguish between double and float
-            """
-            if var_type=='float32': return 'f4'
-            elif var_type=='float64': return 'f8'
-            else: raise TypeError('\n[ERROR] Variable type not recognized. It should be either float (float32) or double (float64).\n')
-        
-        # New database
-        dbs = Dataset(path+'/ndb.em1s',mode='w',format='NETCDF4')
+        filename = resolve_db('%s/%s'%(self.em1s_path,self.filename))
 
-        # Old database
-        dbs_ibz = Dataset(self.em1s_path+'/ndb.em1s')
-        ibz_dims = dbs_ibz.dimensions.values()
-        ibz_vars = dbs_ibz.variables.values() 
+        with Dataset(filename) as database:
+            r_latt = np.array(database.variables['HEAD_R_LATT'][:])
+        r_latt[:] = self.nqpoints
 
-        # New dimensions
+        data = {'HEAD_QPT'    : np.array([q*self.alat for q in self.qpoints]).T,
+                'HEAD_R_LATT' : r_latt}
 
-        # check if we are in an unfortunate cases due to how yambo writes the databases
-        hard_dims = [3,1,2,4,100,5,10]  # fixed dimension sizes
-        ibz_ = self.nqpoints_ibz in hard_dims #q_ibz number coincides with one of the fixed dimensions
-        bz_  = self.nqpoints     in hard_dims #q_bz number coincides with one of the fixed dimensions
-        gv_  = self.ngvectors    in hard_dims #g-vecs number coincides with one of the fixed dimensions
+        if self.qsphere is not None:
+            ncq = np.array([len(ig) for ig in self.qsphere])
+            igq = np.zeros([self.nqpoints,ncq.max()],dtype=int)
+            for iq,ig in enumerate(self.qsphere): igq[iq,:ncq[iq]] = ig+1
+            data.update({'X_NCQ':ncq,'X_IGQ':igq})
 
-        sizes     = [dim.size for dim in ibz_dims]
-        n_dims    = len(sizes)        
-        ind_q_ibz_dim = sizes.index(self.nqpoints_ibz) 
-        # Nq-related dimension is in fifth place, Gv-related one in last place       
-        error_conditions= np.array([n_dims==9 and ind_q_ibz_dim!=4, n_dims<9 and ibz_==False and gv_==False]) 
-        if error_conditions.any(): raise ValueError("[ERROR] something wrong with em1s dbs dimensions.")
-        
-        # Create dimensions
-        iaux=0
-        for dim in ibz_dims:
-            # manage new q_bz dimension
-            if iaux==4: 
-                if ibz_==False and bz_==False:
-                    # Replace old Nq_ibz dimension with new Nq_bz one
-                    dbs.createDimension('D_%010d'%self.nqpoints,self.nqpoints)
-                    iaux+=1
-                if ibz_==True and bz_==False: 
-                    # Add new Nq_bz dimension in between existing ones
-                    dbs.createDimension('D_%010d'%self.nqpoints,self.nqpoints) # Create Nq_bz
-                    dbs.createDimension(dim.name,dim.size)
-                    iaux+=1
-                if ibz_==False and bz_==True: 
-                    # Do not copy the old unneeded Nq_ibz dimension
-                    iaux+=1
-                if ibz_==True and bz_==True:
-                    # Copy existing dimensions as normal
-                    dbs.createDimension(dim.name,dim.size)
-                    iaux+=1
-            # just copy existing dimensions including G-size
-            else:
-                dbs.createDimension(dim.name,dim.size)
-                iaux+=1
-
-        # Create variables  
-        for var in ibz_vars:
-            if var.name=='HEAD_QPT': dbs.createVariable('HEAD_QPT',netcdftype(var.dtype), ('D_%.10d'%3, 'D_%.10d'%self.nqpoints))
-            elif var.name=='HEAD_R_LATT': dbs.createVariable('HEAD_R_LATT',netcdftype(var.dtype), ('D_%.10d'%4))
-            else: dbs.createVariable(var.name, var.dtype, var.dimensions)
-            
-        # Store values in new DB, including new qpt coords in iku
-        for var in ibz_vars: 
-            if var.name=='HEAD_QPT':      dbs[var.name][:] = np.array([q*self.alat for q in self.qpoints]).T
-            elif var.name=='HEAD_R_LATT': dbs[var.name][:] = [ self.nqpoints for i in range(4) ]
-            else:                         dbs[var.name][:] = dbs_ibz[var.name][:]
-
-        dbs.close()
-        dbs_ibz.close()
+        copy_db(filename,os.path.join(path,os.path.basename(filename)),data=data)
 
     def write_em1s_fragments(self,path):
         """ Write ndb.em1s_fragment*
 
-            :: Dimensions ([F]ixed or [V]ariable):
-               0 - D_0000000006 = 6   [F]-> FREQ_PARS_sec_iqN
-               1 - D_0000000001 = 2   [F]-> FREQ_sec_iqN, X_Q_N
-               2 - D_0000000002 = 1   [F]-> FREQ_sec_iqN, X_Q_N
-               8 - D_00000000NG = NG  [V]-> X_Q_N
-
-            :: Contents of FREQ_PARS_sec_iqN:
-                - [V]Current Q-pt index, iq
-                - [F]X energy range, Xw%er (start, end)
-                - [F]X damping range, Xw%dr (start, end)
-                - [F]Number of frequencies, Xw%n_freqs
+            The fragment of the q-point Sq is a copy of the one of q, with the variables
+            renamed with the new q-point index and the rotated screening. X_Q_<iq> is stored as
+            (freq,G2,G1,re/im), restricted to the G-vectors of the sphere with the q-centered cutoff.
         """
-
-        # Old database (reference for q=1)
-        dbs_ibz = Dataset(self.em1s_path+'/ndb.em1s_fragment_1')
-        ibz_dims = dbs_ibz.dimensions.values()
-        ibz_vars = dbs_ibz.variables.values()
-        pars = dbs_ibz.variables['FREQ_PARS_sec_iq1'][:]
-        freq = dbs_ibz.variables['FREQ_sec_iq1'][:]
+        main = '%s/%s'%(self.em1s_path,self.filename)
 
         # Create each fragment
         for iq_bz in range(self.nqpoints):
 
             iq_aux = iq_bz+1
-            pars[0] = iq_aux 
+            iq_ibz = self.qpoints_indices[iq_bz]+1
+            source = resolve_db(db_fragment(main,iq_ibz))
+            target = db_fragment('%s/%s'%(path,os.path.basename(resolve_db(main))),iq_aux)
 
-            dbs_qbz = Dataset(path+'/ndb.em1s_fragment_%d'%iq_aux,mode='w',format='NETCDF4') 
-
-            # Dimensions
-            for dim in ibz_dims: dbs_qbz.createDimension(dim.name,dim.size)
-
-            # Variables
-            for var in ibz_vars: 
-                if 'PARS' in var.name: dbs_qbz.createVariable('FREQ_PARS_sec_iq%d'%iq_aux, var.dtype, var.dimensions)
-                if 'Q_se' in var.name: dbs_qbz.createVariable('FREQ_sec_iq%d'%iq_aux, var.dtype, var.dimensions)
-                if 'X' in var.name:    dbs_qbz.createVariable('X_Q_%d'%iq_aux, var.dtype, var.dimensions)
-
-            # Values
-            dbs_qbz['FREQ_PARS_sec_iq%d'%iq_aux][:] = pars   
-            dbs_qbz['FREQ_sec_iq%d'%iq_aux][:]      = freq
+            var = 'X_Q_%d'%iq_ibz
+            data,rename = {},{var:'X_Q_%d'%iq_aux}
+            with Dataset(source) as database:
+                Xdisk = np.array(database.variables[var][:])
+                # index of the q-point
+                if 'Current_Q_pt_index' in database.variables: data['Current_Q_pt_index'] = [iq_aux]
+                pars = 'FREQ_PARS_sec_iq%d'%iq_ibz
+                if pars in database.variables:
+                    data[pars] = np.array(database.variables[pars][:])
+                    data[pars][0] = iq_aux
+                    rename[pars] = 'FREQ_PARS_sec_iq%d'%iq_aux
+            rename['FREQ_sec_iq%d'%iq_ibz] = 'FREQ_sec_iq%d'%iq_aux
 
             # Finally, store expanded screening
-            re, im = [self.X[iq_bz].real, self.X[iq_bz].imag]
-            dbs_qbz['X_Q_%d'%iq_aux][:] = np.stack((re,im),axis=2)
+            Xq = self.X[iq_bz]
+            if self.qsphere is not None: 
+                ig = self.qsphere[iq_bz]
+                Xq = Xq[np.ix_(ig,ig)]
+                nc = len(ig)
+                Xdisk = np.zeros((Xdisk.shape[0],nc,nc,2),dtype=Xdisk.dtype)
+            data[var] = X_to_disk(Xdisk,Xq)
 
-            dbs_qbz.close()
-
-        dbs_ibz.close()
+            copy_db(source,target,data=data,rename=rename)
 
     def print_kpts_PW_format(self,kpoints_iku,units='rlu'):
         """
